@@ -5,6 +5,19 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `NBEGM` sees a budget interval between two liquid grid points
+
+- **Some values were wrong.** This concerns `NBEGM` regimes whose only state is liquid
+  wealth. If the budget is higher between two jumps than on either side, and no liquid
+  grid point lies between the thresholds, the decision before could not see this
+  interval. Its values were much too low, without a warning. `NBEGM` now also keeps the
+  value on both sides of each jump. Other values of models with a declared jump can
+  change slightly. Models without one keep their values. Regimes whose borrowing limit
+  is given as a function are unchanged.
+- The documentation of [`NBEGM`](docs/reference/solvers.md) says what to do if the value
+  of the next regime jumps upward: declare the jump in the budget of the regime that
+  decides.
+
 ### Endogenous-grid solvers work in regimes that skip a stage
 
 - **Some values were wrong.** This concerns models with `stages` in which a regime

@@ -24,7 +24,7 @@ from lcm.consumption_savings_regime import (
 )
 from lcm.exceptions import RegimeInitializationError
 from lcm.regime import Regime
-from lcm.solvers import NBEGM
+from lcm.solvers import NBEGM, GridSearch
 from lcm.typing import (
     ContinuousAction,
     ContinuousState,
@@ -39,6 +39,7 @@ from lcm.typing import (
 type _Side = Literal["below", "above"]
 type _Kind = Literal["jump", "continuous_kink"]
 type _FurtherAxis = Literal["none", "state", "action"]
+type _Breakpoints = dict[str, float]
 
 _DISCOUNT = 0.95
 _INCOME = 3.0
@@ -52,6 +53,8 @@ _MARGIN = LiquidMargin(
     resources="resources",
     post_decision_state="savings",
 )
+_TWO_JUMPS: tuple[_Kind, ...] = ("jump", "jump")
+_BOTH_ABOVE: tuple[_Side, ...] = ("above", "above")
 _NO_HELPERS: frozendict[str, UserFunction] = frozendict()
 _NODE_POSITIONS = {"first node": 0, "inner node": 40, "last node": 80}
 
@@ -527,6 +530,219 @@ def test_saving_into_a_narrow_interval_between_two_jumps(spacings: int) -> None:
     )
     assert np.any(savings[expected.argmax(axis=1)] == cut)
     np.testing.assert_allclose(got, expected.max(axis=1), atol=3e-3)
+
+
+def _narrow(*, first: float, second: float, second_size: float = -8.0) -> _Breakpoints:
+    """Breakpoints of a transfer of 8 that starts at `first` and falls at `second`."""
+    return {
+        "cut": first,
+        "size": 8.0,
+        "second_cut": second,
+        "second_size": second_size,
+    }
+
+
+def _first_value(
+    *, cash: np.ndarray, savings: np.ndarray, continuation: np.ndarray
+) -> np.ndarray:
+    """Dense maximisation over savings with the closed form as the continuation."""
+    consumption = cash[:, None] - savings
+    return np.where(
+        consumption > 0.0,
+        np.log(np.maximum(consumption, 1e-300)) + _DISCOUNT * continuation,
+        -np.inf,
+    ).max(axis=1)
+
+
+def _value_before_narrow_transfer(
+    *, cash: np.ndarray, breakpoints: _Breakpoints
+) -> np.ndarray:
+    """Value of a decision after which the transfer between the thresholds is paid."""
+    cuts = np.asarray([breakpoints["cut"], breakpoints["second_cut"]])
+    savings = np.concatenate(
+        [np.linspace(1.0, 26.0, 20_001), cuts, np.nextafter(cuts, -np.inf)]
+    )
+    return _first_value(
+        cash=cash,
+        savings=savings,
+        continuation=_last_value(
+            cash=_cash(
+                liquid=savings, kinds=_TWO_JUMPS, sides=_BOTH_ABOVE, **breakpoints
+            )
+        ),
+    )
+
+
+@pytest.mark.parametrize("further_axis", ["none", "action"])
+@pytest.mark.parametrize(
+    "breakpoints",
+    [
+        pytest.param(_narrow(first=5.005, second=5.015), id="up 8, down 8"),
+        pytest.param(
+            _narrow(first=5.005, second=5.015, second_size=-4.0), id="up 8, down 4"
+        ),
+        pytest.param(_narrow(first=1.22, second=1.23), id="first cell"),
+        pytest.param(_narrow(first=19.98, second=19.99), id="last cell"),
+    ],
+)
+def test_a_transfer_paid_only_between_two_grid_points_is_a_choice(
+    *, breakpoints: _Breakpoints, further_axis: _FurtherAxis
+) -> None:
+    """The decision before saves into an interval that holds no liquid grid point."""
+    got = _solved(
+        model=_model(
+            budget=_budget(kinds=_TWO_JUMPS, sides=_BOTH_ABOVE),
+            further_axis=further_axis,
+        ),
+        params=_params(**breakpoints),
+        period=0,
+    )
+    cash = _cash(
+        liquid=_liquid_nodes(start=1.0),
+        kinds=_TWO_JUMPS,
+        sides=_BOTH_ABOVE,
+        **breakpoints,
+    )
+    expected = _value_before_narrow_transfer(cash=cash, breakpoints=breakpoints)
+    np.testing.assert_allclose(got, expected, atol=3e-3)
+
+
+@categorical(ordered=False)
+class _PairId:
+    young: ScalarInt
+    old: ScalarInt
+    dead: ScalarInt
+
+
+@lcm.piecewise_affine(
+    output="resources",
+    variable="liquid",
+    breakpoints=(lcm.affine_breakpoint(threshold="limit", kind="jump"),),
+)
+def _resources_declaring_the_next_jump(
+    *, liquid: ContinuousState, limit: float
+) -> FloatND:
+    return liquid + _INCOME + 0.0 * limit
+
+
+def _resources_without_jump(liquid: ContinuousState) -> FloatND:
+    return liquid + _INCOME
+
+
+def _resources_with_untracked_jump(*, liquid: ContinuousState, limit: float) -> FloatND:
+    return liquid + _INCOME + jnp.where(liquid >= limit, 8.0, 0.0)
+
+
+def _deciding_regime(
+    *, resources: UserFunction, solver: NBEGM | GridSearch, has_state: bool = False
+) -> ConsumptionSavingsRegime:
+    inverse: dict[str, UserFunction] = (
+        {"inverse_marginal_utility": _inverse_marginal_utility}
+        if isinstance(solver, NBEGM)
+        else {}
+    )
+    return ConsumptionSavingsRegime(
+        states={"liquid": LinSpacedGrid(start=1.0, stop=_STOP, n_points=_N_LIQUID)}
+        | ({"kind": DiscreteGrid(category_class=_Label)} if has_state else {}),
+        actions={"consumption": LinSpacedGrid(start=0.005, stop=26.0, n_points=5201)},
+        state_transitions={"liquid": _next_liquid}
+        | ({"kind": {"young": lcm.fixed_transition("kind")}} if has_state else {}),
+        functions={
+            "utility": _utility_of_kind if has_state else _utility,
+            "resources": resources,
+            "savings": _savings,
+            **inverse,
+        },
+        constraints={
+            "borrowing_limit": post_decision_lower_bound(margin=_MARGIN, lower=1.0)
+        },
+        liquid=_MARGIN,
+        solver=solver,
+    )
+
+
+def _value_of_young(
+    *,
+    young: ConsumptionSavingsRegime,
+    old: ConsumptionSavingsRegime,
+    params: UserParams,
+) -> np.ndarray:
+    """Value of the first of two regimes in the first category of a further state."""
+    model = Model(
+        regimes={
+            "young": young,
+            "old": old,
+            "dead": Regime(
+                states={"liquid": old.states["liquid"]},
+                functions={"utility": _bequest},
+            ),
+        },
+        regime_id_class=_PairId,
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        initial_nodes={0: "young"},
+        edges={"young": {"old": 0}, "old": {"dead": 1}},
+    )
+    solution = model.solve(
+        params={"discount_factor": _DISCOUNT, **params}, log_level="off"
+    )
+    return np.asarray(solution.values[0]["young"]).reshape(-1, _N_LIQUID)[0]
+
+
+_NBEGM = NBEGM(savings_grid=LinSpacedGrid(start=1.0, stop=26.0, n_points=1601))
+
+
+@pytest.mark.parametrize("has_state", [False, True])
+def test_another_nbegm_regime_saves_into_a_narrow_transfer_of_the_next(
+    *, has_state: bool
+) -> None:
+    """An earlier NBEGM regime sees the interval that holds no liquid grid point.
+
+    Without a further state the earlier regime declares both thresholds, at which its
+    own budget does not change. With one, a point of its savings grid lies inside.
+    """
+    breakpoints = _narrow(first=5.01, second=5.02)
+    unchanged = breakpoints | {"size": 0.0, "second_size": 0.0}
+    budget = _budget(kinds=_TWO_JUMPS, sides=_BOTH_ABOVE)
+    got = _value_of_young(
+        young=_deciding_regime(
+            resources=_resources_without_jump if has_state else budget,
+            solver=_NBEGM,
+            has_state=has_state,
+        ),
+        old=_deciding_regime(resources=budget, solver=_NBEGM),
+        params={"old": _params(**breakpoints)["working"]}
+        | ({} if has_state else {"young": _params(**unchanged)["working"]}),
+    )
+    expected = _value_before_narrow_transfer(
+        cash=_liquid_nodes(start=1.0) + _INCOME, breakpoints=breakpoints
+    )
+    np.testing.assert_allclose(got, expected, atol=3e-3)
+
+
+def test_a_jump_of_the_next_regime_declared_in_this_regime_is_a_choice() -> None:
+    """An NBEGM regime saves up to a jump of the next regime that its budget declares.
+
+    The next regime is solved by grid search and cannot declare the jump. The budget of
+    the NBEGM regime does not change at the threshold.
+    """
+    limit = 5.005
+    budget = {"resources": {"limit": limit}}
+    got = _value_of_young(
+        young=_deciding_regime(
+            resources=_resources_declaring_the_next_jump, solver=_NBEGM
+        ),
+        old=_deciding_regime(
+            resources=_resources_with_untracked_jump, solver=GridSearch()
+        ),
+        params={"young": budget, "old": budget},
+    )
+    savings = np.append(np.linspace(1.0, 26.0, 20_001), limit)
+    expected = _first_value(
+        cash=_liquid_nodes(start=1.0) + _INCOME,
+        savings=savings,
+        continuation=_last_value(cash=savings + _INCOME + 8.0 * (savings >= limit)),
+    )
+    np.testing.assert_allclose(got, expected, atol=1e-2)
 
 
 @pytest.mark.parametrize("further_axis", ["none", "state", "action"])
