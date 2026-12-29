@@ -9,6 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.dtypes import canonical_float_dtype
 from _lcm.egm.carry import EGMCarry
 from _lcm.egm.query_data import QueryNodeKind
 from _lcm.execution.core_program import core_program_graph
@@ -54,13 +55,30 @@ def _produce(
     assert core.feasibility_constraints == ()
     data = carry.query_data_for_transport()
     assert data is not None
-    np.testing.assert_array_equal(carry.endog_grid, [0.75, 1.5, 3.0])
-    np.testing.assert_array_equal(data.node_kind, [QueryNodeKind.FINITE] * 3)
-    np.testing.assert_array_equal(data.owner_id, [0, 1, 1])
-    np.testing.assert_array_equal(data.side_id, [0, 0, 0])
-    np.testing.assert_array_equal(data.link_valid, [False, True])
+    # The row holds both sides of a jump and has no link between them.
+    if kind == "jump":
+        cut = canonical_float_dtype()(1.2)
+        below = np.nextafter(cut, canonical_float_dtype()(0.0))
+        expected_grid = [0.75, below, cut, 1.5, 3.0]
+        expected_owners = [0, 0, 1, 1, 1]
+        expected_links = [True, False, True, True]
+        at_the_nodes = np.array([0, 3, 4])
+    else:
+        expected_grid = [0.75, 1.5, 3.0]
+        expected_owners = [0, 1, 1]
+        expected_links = [False, True]
+        at_the_nodes = np.array([0, 1, 2])
+    np.testing.assert_array_equal(
+        carry.endog_grid, canonical_float_dtype()(expected_grid)
+    )
+    np.testing.assert_array_equal(data.node_kind, QueryNodeKind.FINITE)
+    np.testing.assert_array_equal(data.owner_id, expected_owners)
+    np.testing.assert_array_equal(data.side_id, 0)
+    np.testing.assert_array_equal(data.link_valid, expected_links)
     np.testing.assert_array_equal(data.floor_used, 0.5)
-    np.testing.assert_array_equal(carry.value, solution.values[1]["child"][..., 0])
+    np.testing.assert_array_equal(
+        carry.value[at_the_nodes], solution.values[1]["child"][..., 0]
+    )
     return carry, core
 
 

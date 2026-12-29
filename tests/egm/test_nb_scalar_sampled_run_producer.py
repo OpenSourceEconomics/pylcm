@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 import lcm
+from _lcm.dtypes import canonical_float_dtype
 from _lcm.egm.carry import EGMCarry
 from _lcm.solution.feasibility import BoundedResult
 from _lcm.solution.nbegm import _NBEGMOwnedSingleAxisCore
@@ -211,13 +212,24 @@ def test_scalar_sampled_run_preserves_continuous_links_and_jump_separation(
         corner_ids,
         corner_values,
     ) = observed[0]
-    np.testing.assert_array_equal(grid, [0.75, 1.5, 3.0])
+    # The row holds both sides of a jump and has no link between them.
+    if kind == "jump":
+        cut = canonical_float_dtype()(1.2)
+        below = np.nextafter(cut, canonical_float_dtype()(0.0))
+        expected_grid = [0.75, below, cut, 1.5, 3.0]
+        expected_links = [True, False, True, True]
+        expected_owners = [0, 0, 1, 1, 1]
+    else:
+        expected_grid = [0.75, 1.5, 3.0]
+        expected_links = [True, True]
+        expected_owners = [0, 0, 0]
+    np.testing.assert_array_equal(grid, canonical_float_dtype()(expected_grid))
     assert np.all(np.isfinite(value))
     assert np.all(np.isfinite(marginal))
-    np.testing.assert_array_equal(node_kind, [1, 1, 1])
+    np.testing.assert_array_equal(node_kind, 1)
     assert np.all(saving >= 0.5)
     assert np.all(saving <= 1.5)
-    np.testing.assert_array_equal(sides, [0, 0, 0])
+    np.testing.assert_array_equal(sides, 0)
     np.testing.assert_array_equal(corner_ids, [0, 1])
     np.testing.assert_array_almost_equal(
         corner_values, [math.log(5.5)] * 2, decimal=DECIMAL_PRECISION
@@ -227,7 +239,5 @@ def test_scalar_sampled_run_preserves_continuous_links_and_jump_separation(
         literal.values[1]["child"],
         decimal=DECIMAL_PRECISION,
     )
-    np.testing.assert_array_equal(links, [kind == "continuous_kink", True])
-    np.testing.assert_array_equal(
-        owners, [0, 0, 0] if kind == "continuous_kink" else [0, 1, 1]
-    )
+    np.testing.assert_array_equal(links, expected_links)
+    np.testing.assert_array_equal(owners, expected_owners)
