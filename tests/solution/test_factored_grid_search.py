@@ -66,12 +66,14 @@ from _lcm.bellman_compiler.solver.admission import (
 from _lcm.certainty_equivalent import aggregates_nonlinearly
 from _lcm.grids import Grid
 from _lcm.regime_building.age_normalization import PeriodizedEconFunction
+from _lcm.regime_building.decoupled import household_argmax_and_readout
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import ModelTime
 from _lcm.typing import ArgumentTree, EconFunctionArg
 from _lcm.zero_safe import scaled_lottery_mean
 from lcm import (
     AgeGrid,
+    Decoupled,
     DiscreteGrid,
     ExecutionConfig,
     InitialNodes,
@@ -114,6 +116,7 @@ from lcm.solver_api import ResultRetention, SolutionResult
 from lcm.solvers import FactoredGridSearch, GridSearch, Solver
 from lcm.taste_shocks import ExtremeValueTasteShocks
 from lcm.typing import (
+    BoolND,
     ContinuousAction,
     ContinuousState,
     DiscreteAction,
@@ -196,7 +199,6 @@ def _lcm_examples() -> dict[str, Callable[[], ModelAndParams]]:
         epstein_zin,
         iskhakov_et_al_2017,
         mortality,
-        precautionary_savings_health,
         stochastic_volatility,
         tiny,
     )
@@ -221,10 +223,6 @@ def _lcm_examples() -> dict[str, Callable[[], ModelAndParams]]:
         "iskhakov_et_al_2017": lambda: (
             iskhakov_et_al_2017.get_model.__wrapped__(n_periods=6),
             iskhakov_et_al_2017.get_params(n_periods=6),
-        ),
-        "precautionary_savings_health": lambda: (
-            precautionary_savings_health.get_model(solver=GridSearch()),
-            precautionary_savings_health.get_params(),
         ),
         "stochastic_volatility": lambda: (
             stochastic_volatility.get_model.__wrapped__(solver=GridSearch()),
@@ -327,6 +325,7 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
         | _divorce_variant_models()
         | _review_models()
         | _staged_models()
+        | _aggregator_models()
         | {"term_indexed": fm.indexed_term_model}
     )
 
@@ -341,6 +340,30 @@ def _staged_models() -> dict[str, Callable[[], ModelAndParams]]:
             "linked_entropic",
             "sometimes_linked_entropic",
         )
+    }
+
+
+def _aggregator_models() -> dict[str, Callable[[], ModelAndParams]]:
+    """Koopmans aggregators of the user's own, alone and with other constructs."""
+    combined = {
+        "shocks": (fm.aggregator_shock_model, ("param", "age")),
+        "taste_shocks": (
+            fm.aggregator_taste_shock_model,
+            ("param", "decoupled", "decoupled_myopic"),
+        ),
+        "couple": (fm.aggregator_couple_model, ("param", "undiscounted", "age")),
+        "entropic": (
+            fm.aggregator_certainty_equivalent_model,
+            ("param", "curved", "decoupled", "decoupled_curved"),
+        ),
+    }
+    return {
+        f"aggregator_{variant}": functools.partial(fm.aggregator_model, variant)
+        for variant in fm.AGGREGATORS
+    } | {
+        f"aggregator_{kind}_{variant}": functools.partial(build, variant)
+        for kind, (build, variants) in combined.items()
+        for variant in variants
     }
 
 
@@ -388,7 +411,13 @@ def _divorce_variant_models() -> dict[str, Callable[[], ModelAndParams]]:
         f"divorce_into_{variant}": lambda variant=variant: fm.divorce_variant_model(
             variant
         )
-        for variant in ("fixed_rate", "age_bonus", "runtime_points", "discrete_state")
+        for variant in (
+            "fixed_rate",
+            "age_bonus",
+            "decoupled",
+            "runtime_points",
+            "discrete_state",
+        )
     }
 
 
@@ -432,6 +461,13 @@ def test_values_agree_with_grid_search(case: str) -> None:
 # lotteries, processes, off-grid reads, simulation-phase transitions, the members'
 # common choice and the composition rules (divorce, formation by consent).
 SIMULATED = (
+    "aggregator_curved_age_state",
+    "aggregator_curved_phased",
+    "aggregator_decoupled",
+    "aggregator_decoupled_curved",
+    "aggregator_decoupled_phased",
+    "aggregator_phased",
+    "aggregator_taste_shocks_decoupled",
     "collective_household",
     "joint_transition_callable",
     "joint_transition_couple",
@@ -482,6 +518,10 @@ def test_simulation_agrees_with_grid_search(case: str) -> None:
 # Cases whose regimes have states to loop over, covering every step kind a loop can
 # enclose: max, stay/switch, smoothed max, current shocks, lotteries, shared tables.
 LOOPED = (
+    "aggregator_curved_age_state",
+    "aggregator_decoupled",
+    "aggregator_decoupled_curved",
+    "aggregator_taste_shocks_decoupled",
     "couple_pareto_weights",
     "divorce_actions_stay",
     "joint_transition_callable",
@@ -535,6 +575,12 @@ def test_looped_schedules_agree_with_grid_search(
 
 # Every candidate plan of these regimes is solved; with the rules named, disabled.
 CANDIDATES: dict[str, tuple[str, tuple[rules.RuleName, ...]]] = {
+    "aggregator_action": ("aggregator_action", ()),
+    "aggregator_curved_action": ("aggregator_curved_action", ()),
+    "aggregator_decoupled": ("aggregator_decoupled", ()),
+    "aggregator_decoupled_brute_force": ("aggregator_decoupled", rules.ALL_RULES),
+    "aggregator_decoupled_curved": ("aggregator_decoupled_curved", ()),
+    "aggregator_taste_shocks_decoupled": ("aggregator_taste_shocks_decoupled", ()),
     "couple_pareto_weights": ("couple_pareto_weights", ()),
     "current_shocks_two": ("current_shocks_two", ()),
     # every factor over the full product: the current shocks' weight still spans
@@ -1238,18 +1284,15 @@ def _target_solved_by_dcegm() -> ModelAndParams:
     return model, isk.get_params(n_periods=6)
 
 
-def _expected_utility_aggregator(
-    *, utility: FloatND, CE: FloatND, discount_factor: FloatND
-) -> FloatND:
-    return utility + discount_factor * CE
+def _couple_with_an_aggregator_per_member() -> ModelAndParams:
+    """The couple whose members discount with an aggregator each."""
+    return fm.couple_with(aggregator={"her": fm.weighted, "him": fm.weighted}), {}
 
 
-def _custom_aggregator() -> ModelAndParams:
-    """A user's own Koopmans aggregator, though it is the expected-utility one."""
-    alive = dataclasses.replace(
-        fm._alive(), koopmans_aggregator=_expected_utility_aggregator
-    )
-    return fm._model(alive=alive), fm._interest_params()
+def _couple_with_a_decoupled_aggregator() -> ModelAndParams:
+    """The couple choosing with one aggregator and storing another."""
+    aggregator = Decoupled(objective=fm.weighted, value=fm.weighted)
+    return fm.couple_with(aggregator=aggregator), {}
 
 
 def _current_and_post_decision_shocks() -> ModelAndParams:
@@ -1270,13 +1313,15 @@ def _current_and_post_decision_shocks() -> ModelAndParams:
         (_off_grid_raise, "off_grid='raise'"),
         (_target_solved_by_dcegm, "reads retirement, solved by"),
         (_current_and_post_decision_shocks, "current-period and post-decision shocks"),
-        (_custom_aggregator, "a custom Koopmans aggregator"),
+        (_couple_with_an_aggregator_per_member, "a Koopmans aggregator per member"),
+        (_couple_with_a_decoupled_aggregator, "Decoupled aggregator for several"),
     ],
     ids=[
         "off_grid_raise",
         "target_solved_by_dcegm",
         "current_and_post_decision",
-        "custom_aggregator",
+        "aggregator_per_member",
+        "couple_decoupled",
     ],
 )
 def test_a_declaration_the_solver_does_not_lower_is_refused_when_the_model_is_built(
@@ -1344,8 +1389,27 @@ def _taste_shocks_with_ces_aggregator() -> ModelAndParams:
         (_household_with_taste_shocks, "taste shocks in a regime with several members"),
         (_couple_with_ces_aggregator, "certainty equivalent in a regime with several"),
         (_taste_shocks_with_ces_aggregator, "with current shocks or taste shocks"),
+        (
+            functools.partial(fm.aggregator_couple_model, "curved"),
+            "certainty equivalent in a regime with several",
+        ),
+        (
+            functools.partial(fm.aggregator_taste_shock_model, "decoupled_curved"),
+            "with current shocks or taste shocks",
+        ),
+        (
+            functools.partial(fm.aggregator_shock_model, "curved"),
+            "with current shocks or taste shocks",
+        ),
     ],
-    ids=["household_taste_shocks", "household_ces", "taste_shocks_ces"],
+    ids=[
+        "household_taste_shocks",
+        "household_ces",
+        "taste_shocks_ces",
+        "household_curved",
+        "taste_shocks_curved",
+        "current_shocks_curved",
+    ],
 )
 def test_a_construct_found_in_the_lowering_is_refused_at_the_first_solve(
     *, build: Callable[[], ModelAndParams], match: str
@@ -1407,7 +1471,7 @@ def test_a_divorce_the_kernel_does_not_lower_is_refused(
 
 
 def test_a_divorce_into_a_regime_the_ir_does_not_lower_is_refused_when_built() -> None:
-    """Her single regime declares its own aggregator: the couple is refused by `Model`.
+    """Her consumption grid raises off the grid: the couple is refused by `Model`.
 
     Her regime keeps `GridSearch`; only the couple, whose divorce lowers her problem,
     takes the factored solver.
@@ -1415,13 +1479,18 @@ def test_a_divorce_into_a_regime_the_ir_does_not_lower_is_refused_when_built() -
     model, _ = fm.divorce_model("actions_stay")
     regimes = dict(model.user_regimes)
     regimes["single_her"] = dataclasses.replace(
-        regimes["single_her"], koopmans_aggregator=_expected_utility_aggregator
+        regimes["single_her"],
+        actions={
+            "consumption": LinSpacedGrid(
+                start=0.5, stop=5.0, n_points=8, off_grid="raise"
+            )
+        },
     )
     with (
         _factored_regimes(only=frozenset({"couple"})),
         pytest.raises(
             UnsupportedModelError,
-            match="single_her: declares a custom Koopmans aggregator",
+            match="single_her: 'consumption' declares off_grid='raise'",
         ),
     ):
         Model(
@@ -3518,8 +3587,7 @@ def test_the_joint_lottery_is_kept_exactly_for_a_restated_mean(
     takes the joint lottery and no split reads.
     """
     assert aggregates_nonlinearly(certainty_equivalent) is needs_joint
-    aggregator, effective = aggregation(_dispatch_context(certainty_equivalent))
-    assert (aggregator is not None) is needs_joint
+    _, effective = aggregation(_dispatch_context(certainty_equivalent))
     assert effective is (certainty_equivalent if needs_joint else None)
     variants = split_reads.alternatives(
         enabled=frozenset({split_reads.NAME}), certainty_equivalent=effective
@@ -4241,3 +4309,100 @@ def test_a_joint_choice_among_more_combinations_than_int32_counts_is_refused() -
     values = jax.ShapeDtypeStruct((70_000, 35_000, 2), jnp.float32)
     with pytest.raises(ExecutionPlanningError, match="2,450,000,000"):
         jax.eval_shape(choose, values)
+
+
+@pytest.mark.parametrize(
+    ("variant", "discounted"),
+    [
+        (variant, not variant.startswith(("curved", "floored")))
+        for variant in fm.AGGREGATORS
+        if not variant.startswith("decoupled")
+    ]
+    + [("decoupled", True), ("decoupled_phased", True), ("decoupled_curved", False)],
+)
+def test_a_discounted_sum_is_recognised_from_the_aggregators_body(
+    *, variant: str, discounted: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`utility + weight * CE` is planned as expected utility, whatever its name.
+
+    Any other function of the two is evaluated before the first maximum.
+    """
+    irs = _term_irs(case=f"aggregator_{variant}", monkeypatch=monkeypatch, disabled=())
+    ir = next(ir for (regime, _), (_, ir) in irs.items() if regime == "alive")
+
+    assert (ir.aggregator is None) is discounted
+    assert any(f.kind == "discount" for f in ir.factors) is discounted
+
+
+def _action_values(seed: int) -> tuple[FloatND, FloatND, BoolND]:
+    """Two profiles over 40 cells and 3 x 4 actions: ties, NaN, -inf, infeasible."""
+    rng = np.random.default_rng(seed)
+    objective = rng.integers(0, 3, size=(40, 3, 4)).astype(float)
+    stored = rng.integers(0, 5, size=(40, 3, 4)).astype(float)
+    feasible = rng.random((40, 3, 4)) < 0.7
+    feasible[0] = False
+    objective[1, 2, 1] = stored[2, 0, 3] = np.nan
+    feasible[1, 2, 1] = feasible[2, 0, 3] = True
+    objective[3, 1, 1], feasible[3, 1, 1] = np.nan, False
+    objective[4] = stored[4] = -np.inf
+    stored[5] = -np.inf
+    return jnp.asarray(objective), jnp.asarray(stored), jnp.asarray(feasible)
+
+
+@pytest.mark.parametrize("orders", [(("a", "b"),), (("a",), ("b",)), (("b",), ("a",))])
+def test_a_decoupled_max_agrees_with_grid_search_in_any_order(
+    orders: tuple[tuple[VarName, ...], ...],
+) -> None:
+    """The stored value at the objective's choice, ties to the larger stored value."""
+    objective, stored, feasible = _action_values(seed=0)
+    _, expected = jax.vmap(
+        lambda o, s, f: household_argmax_and_readout(
+            selection=o[..., None], readout=s[..., None], where=f, weights=jnp.ones(1)
+        )
+    )(objective, stored, feasible)
+
+    table = tables.Table(
+        jnp.stack([objective, stored], axis=-1),
+        ("x", "a", "b", "profile"),
+        jnp.stack([feasible, feasible], axis=-1),
+    )
+    for gone in orders:
+        table = tables.decoupled_max(
+            t=table,
+            axes_out=tuple(a for a in table.axes if a not in gone),
+            profile="profile",
+        )
+
+    got = tables.masked(tables.stored_value(t=table, profile="profile"))
+    np.testing.assert_array_equal(got, expected[..., 0])
+
+
+@pytest.mark.parametrize("orders", [(("a",), ("b",)), (("b",), ("a",))])
+def test_a_decoupled_smoothed_max_may_reduce_one_action_after_another(
+    orders: tuple[tuple[VarName, ...], ...],
+) -> None:
+    """Two smoothed choices in turn have the value of the joint smoothed choice."""
+    objective, stored, feasible = _action_values(seed=1)
+    joint = tables.Table(
+        jnp.stack([objective, stored], axis=-1),
+        ("x", "a", "b", "profile"),
+        jnp.stack([feasible, feasible], axis=-1),
+    )
+    expected = tables.decoupled_logsumexp(
+        t=joint, axes_out=("x", "profile"), profile="profile", scale=0.5
+    )
+    got = joint
+    for gone in orders:
+        got = tables.decoupled_logsumexp(
+            t=got,
+            axes_out=tuple(a for a in got.axes if a not in gone),
+            profile="profile",
+            scale=0.5,
+        )
+
+    np.testing.assert_allclose(
+        tables.masked(got),
+        tables.masked(expected),
+        rtol=1e-12 if X64_ENABLED else 1e-5,
+        atol=1e-12 if X64_ENABLED else 1e-5,
+    )

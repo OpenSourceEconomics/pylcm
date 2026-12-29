@@ -14,7 +14,7 @@
 from dataclasses import replace
 from typing import Literal
 
-from _lcm.bellman_compiler.ir.graph import MEMBER, BellmanIR, Factor, VarName
+from _lcm.bellman_compiler.ir.graph import MEMBER, PROFILE, BellmanIR, Factor, VarName
 from _lcm.bellman_compiler.rules.base import (
     Decision,
     GraphRule,
@@ -86,7 +86,7 @@ def _off_scope(
         frozenset(ir.states)
         | acts
         | declared_draws(ir=ir, names=ir.declared_scopes[f.id], out=f.out_var)
-        | ({MEMBER} & set(ir.declared_scopes[f.id]))
+        | ({MEMBER, PROFILE} & set(ir.declared_scopes[f.id]))
     )
 
 

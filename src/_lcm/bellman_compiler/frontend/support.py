@@ -14,10 +14,9 @@ from _lcm.bellman_compiler.frontend.context import (
     NotRepresentable,
 )
 from _lcm.certainty_equivalent import CertaintyEquivalent, aggregates_nonlinearly
-from _lcm.regime_building.finalize import links_stages
 from _lcm.solution.grid_search import GridSearch
 from _lcm.utils.containers import in_message_order
-from lcm import LinearExpectation, Phased, Regime
+from lcm import Decoupled, LinearExpectation, Phased, Regime
 from lcm.grids import (
     DiscreteGrid,
     IrregSpacedGrid,
@@ -26,7 +25,7 @@ from lcm.grids import (
     PiecewiseLinSpacedGrid,
     PiecewiseLogSpacedGrid,
 )
-from lcm.koopmans_aggregation import CESAggregator, LinearAggregator
+from lcm.koopmans_aggregation import LinearAggregator
 from lcm.processes import (
     LogNormalIIDProcess,
     NormalIIDProcess,
@@ -46,7 +45,7 @@ from lcm.typing import (
 _DEFAULT_FIELDS = frozendict(
     {
         "taste_shocks": "EV1 taste shocks",
-        "koopmans_aggregator": "a custom Koopmans aggregator",
+        "koopmans_aggregator": "a Koopmans aggregator",
         "certainty_equivalent": "a certainty equivalent",
         "shocks": "current-period shocks (ShockGroup)",
         "composition_action": "a composition action",
@@ -94,39 +93,31 @@ _NATIVE_GRIDS = (
 
 def aggregation(
     ctx: ModelContext,
-) -> tuple[Callable[..., FloatND] | None, CertaintyEquivalent | None]:
-    """Return the aggregator and certainty equivalent of a non-expected-utility regime.
+) -> tuple[tuple[Callable[..., FloatND], ...], CertaintyEquivalent | None]:
+    """Return the regime's Koopmans aggregators in the solve, and its nonlinear CE.
 
-    (None, None): W = utility + discount_factor * E[V'], which the IR folds into the
-    max-plus sum, with a discount factor of one where an edge lands in its own period
-    (`linking_aggregator`). Otherwise the aggregator the regime runs in the solve (its
-    own, else the model's) and its certainty equivalent, None when that is the linear
+    One aggregator chooses the actions and is stored; a `Decoupled` declaration has
+    two, the objective first. The certainty equivalent is None when it is the linear
     expectation. A field the regime leaves unset takes the model's.
     """
     user = ctx.user
-    agg = (
+    value = (
         user.get_koopmans_aggregator(phase="solve")
         or ctx.aggregator
         or LinearAggregator()
     )
+    objective = user.get_objective_aggregator(phase="solve")
     ce = user.certainty_equivalent or ctx.certainty_equivalent
     # A subclass that inherits both reductions is the linear expectation; one that
     # restates either keeps its certainty equivalent and the joint lottery.
     if isinstance(ce, LinearExpectation) and not aggregates_nonlinearly(ce):
         ce = None
-    if (type(agg) is LinearAggregator or links_stages(agg)) and ce is None:
-        return None, None
-    if isinstance(agg, Mapping) or isinstance(ce, Mapping):
+    if isinstance(value, Mapping) or isinstance(ce, Mapping):
         msg = f"{ctx.regime}: per-member aggregators (one value per member)"
         raise NotRepresentable(msg)
+    declared = (value,) if objective is None else (objective, value)
     # a user aggregator returns its value as an array
-    return cast("Callable[..., FloatND]", agg), ce
-
-
-def linking_aggregator(ctx: ModelContext) -> Callable[..., FloatND] | None:
-    """Return the aggregator pylcm set for edges into the same period, if it did."""
-    agg = ctx.user.koopmans_aggregator
-    return cast("Callable[..., FloatND]", agg) if links_stages(agg) else None
+    return tuple(cast("Callable[..., FloatND]", agg) for agg in declared), ce
 
 
 def _leaves(declaration: Declaration) -> Iterator[Declaration]:
@@ -174,9 +165,13 @@ def _unsupported_reasons(user: Regime) -> tuple[str, ...]:  # noqa: C901, PLR091
     for name in in_message_order(_DEFAULT_FIELDS):
         what = _DEFAULT_FIELDS[name]
         value = getattr(user, name)
-        if name == "koopmans_aggregator" and (
-            type(value) in (LinearAggregator, CESAggregator) or links_stages(value)
-        ):
+        if name == "koopmans_aggregator":
+            # one function of utility and continuation, or two (`Decoupled`); a
+            # `Phased` one is read for the solve
+            if isinstance(value, Mapping):
+                reasons.append("declares a Koopmans aggregator per member")
+            elif isinstance(value, Decoupled) and len(user.members) > 1:
+                reasons.append("declares a Decoupled aggregator for several members")
             continue
         if name == "certainty_equivalent" and isinstance(value, CertaintyEquivalent):
             continue
@@ -192,7 +187,7 @@ def _unsupported_reasons(user: Regime) -> tuple[str, ...]:  # noqa: C901, PLR091
         if value is not None and not (hasattr(value, "__len__") and len(value) == 0):
             shown = (
                 f"{what} ({type(value).__name__})"
-                if name in ("koopmans_aggregator", "certainty_equivalent")
+                if name == "certainty_equivalent"
                 else what
             )
             reasons.append(f"declares {shown}; the IR has no factor for it yet")

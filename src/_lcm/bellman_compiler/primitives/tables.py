@@ -27,10 +27,12 @@ from _lcm.bellman_compiler.ir.graph import VarName
 from _lcm.logsum import logsum_and_softmax
 from _lcm.probability import is_represented_zero, regime_mass_is_a_distribution
 from _lcm.regime_building.argmax import NO_ID, max_lexicographic_and_smallest_id
+from _lcm.regime_building.decoupled import ConditionalProfiles, decoupled_logsum
 from _lcm.regime_building.ndimage import (
     _compute_indices_and_weights,
     _compute_pinned_index_and_weight,
 )
+from _lcm.regime_building.Q_and_F import QAndFParts
 from _lcm.zero_safe import (
     scaled_joint_weight,
     sum_in_value_order,
@@ -217,6 +219,89 @@ def reduce(
     return Table(out, tuple(a for a in t.axes if a not in gone), feas)
 
 
+def decoupled_max(*, t: Table, axes_out: Axes, profile: VarName) -> Table:
+    """Return the objective's max and the stored value at that choice, on `profile`.
+
+    The choice maximizes slot 0 over the reduced axes; ties go to the larger stored
+    value (slot 1). Reducing one axis after another gives the joint choice, as the
+    pair is ordered lexicographically. A NaN in either slot at a feasible entry makes
+    both NaN, as GridSearch's `household_argmax_and_readout`.
+    """
+    best, _ = collective_max(t=t, axes_out=axes_out, member=profile, weights=(1.0, 0.0))
+    undefined = jnp.any(
+        jnp.isnan(masked(t)),
+        axis=tuple(
+            i for i, a in enumerate(t.axes) if a not in axes_out or a == profile
+        ),
+        keepdims=True,
+    )
+    undefined = jnp.squeeze(
+        undefined, axis=tuple(i for i, a in enumerate(t.axes) if a not in axes_out)
+    )
+    return Table(jnp.where(undefined, jnp.nan, _value(best)), best.axes, best.feas)
+
+
+def decoupled_logsumexp(
+    *, t: Table, axes_out: Axes, profile: VarName, scale: float | FloatND
+) -> Table:
+    """Return the objective's smoothed max and the stored value's mean, on `profile`.
+
+    The probabilities are the softmax of slot 0 over the reduced axes. Slot 1 becomes
+    its mean under them plus `scale` times their entropy: the expected stored value at
+    the noisy choice, shock included (pylcm's `decoupled_logsum`). By the chain rule
+    of the entropy, reducing one axis after another gives the joint reduction.
+    """
+    m = t.axes.index(profile)
+    kept = [i for i, a in enumerate(t.axes) if a in axes_out and a != profile]
+    red = [i for i, a in enumerate(t.axes) if a not in axes_out]
+    v = jnp.transpose(masked(t), [m, *kept, *red])
+    lead = v.shape[1 : 1 + len(kept)]
+    objective, stored = (
+        x.reshape((-1, math.prod(v.shape[1 + len(kept) :]))) for x in v
+    )
+    feasible = (
+        jnp.ones(objective.shape, dtype=bool)
+        if t.feas is None
+        else jnp.transpose(jnp.broadcast_to(t.feas, _value(t).shape), [m, *kept, *red])[
+            0
+        ].reshape(objective.shape)
+    )
+
+    # keyword-only-exempt: library-callback=jax.vmap
+    def cell(o: FloatND, s: FloatND, f: BoolND) -> tuple[FloatND, FloatND]:
+        smoothed, _ = logsum_and_softmax(values=o, scale=scale, axes=(0,))
+        value, _ = decoupled_logsum(
+            conditional=ConditionalProfiles(
+                objective=o, value=s, continuous_index=jnp.zeros(o.shape, jnp.int32)
+            ),
+            scale=jnp.asarray(scale),
+            parts=QAndFParts(U=o, F=f, CE=o, Q=s, Q_objective=o),
+        )
+        return jnp.where(jnp.isnan(value), jnp.nan, smoothed), value
+
+    pair = jnp.stack(
+        [x.reshape(lead) for x in jax.vmap(cell)(objective, stored, feasible)]
+    )
+    any_feasible = jnp.broadcast_to(
+        jnp.any(feasible, axis=-1).reshape(lead), pair.shape
+    )
+    names = (profile, *(t.axes[i] for i in kept))
+    out_axes = tuple(a for a in t.axes if a in names)
+    perm = [names.index(a) for a in out_axes]
+    return Table(jnp.transpose(pair, perm), out_axes, jnp.transpose(any_feasible, perm))
+
+
+def stored_value(*, t: Table, profile: VarName) -> Table:
+    """Return the stored value (slot 1) of `t`; NaN where the objective is NaN."""
+    m = t.axes.index(profile)
+    objective, stored = jnp.moveaxis(_value(t), m, 0)
+    return Table(
+        jnp.where(jnp.isnan(objective), jnp.nan, stored),
+        tuple(a for a in t.axes if a != profile),
+        None if t.feas is None else jnp.take(t.feas, 1, axis=m),
+    )
+
+
 def collective_max(
     *, t: Table, axes_out: Axes, member: VarName, weights: tuple[float, ...]
 ) -> tuple[Table, ArgmaxTables]:
@@ -249,7 +334,7 @@ def collective_max(
     if math.prod(sizes) > _MAX_FLAT_INDEX:
         msg = (
             "FactoredGridSearch cannot choose among "
-            f"{math.prod(sizes):,} combinations of several members' joint actions; "
+            f"{math.prod(sizes):,} combinations of actions in one step; "
             f"the limit is {_MAX_FLAT_INDEX:,}."
         )
         raise ExecutionPlanningError(msg)

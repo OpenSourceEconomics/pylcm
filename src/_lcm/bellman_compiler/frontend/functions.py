@@ -5,7 +5,6 @@ node, a coordinate on a target grid, a runtime parameter) behind one signature:
 `(values=..., period=..., params=...)`. Each declares the parameters a call reads.
 """
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
@@ -25,7 +24,6 @@ from _lcm.bellman_compiler.frontend.context import (
     ModelContext,
 )
 from _lcm.bellman_compiler.ir.graph import (
-    MEMBER,
     FactorFunction,
     Period,
     Var,
@@ -58,26 +56,33 @@ from lcm.typing import (
 
 
 @dataclass(frozen=True)
-class MemberUtilities:
-    """Every member's utility at a point, read at the point's member index."""
+class Stacked:
+    """One function per entry of an axis, read at the point's index on that axis.
 
-    utilities: tuple[FactorFunction, ...]
-    """Each member's composed utility, in member order."""
+    The members' utilities over `MEMBER`, or the objective's and the stored value's
+    discount weights over `PROFILE`.
+    """
+
+    functions: tuple[FactorFunction, ...]
+    """Each entry's composed function, in the axis's order."""
+
+    axis: VarName
+    """The axis."""
 
     @property
     def addresses(self) -> tuple[ParamAddress, ...]:
-        return joined(*(u.addresses for u in self.utilities))
+        return joined(*(f.addresses for f in self.functions))
 
     def __call__(
         self, *, values: VarValues, period: Period, params: Params
     ) -> ArgumentTree:
         stacked = jnp.stack(
             [
-                jnp.asarray(u(values=values, period=period, params=params), dtype=float)
-                for u in self.utilities
+                jnp.asarray(f(values=values, period=period, params=params), dtype=float)
+                for f in self.functions
             ]
         )
-        return stacked[values[MEMBER]]
+        return stacked[values[self.axis]]
 
 
 class Composed:
@@ -297,47 +302,6 @@ class StateNode:
     ) -> ArgumentTree:
         del period, params
         return values[self.draw]
-
-
-@dataclass(frozen=True, eq=False)
-class RuntimeParameter:
-    """A runtime parameter, constant over every variable."""
-
-    address: ParamAddress
-
-    @property
-    def addresses(self) -> tuple[ParamAddress, ...]:
-        return (self.address,)
-
-    def __call__(
-        self, *, values: VarValues, period: Period, params: Params
-    ) -> ArgumentTree:
-        del values, period
-        return params.get(regime=self.address[0], key=self.address[1])
-
-
-@dataclass(frozen=True, eq=False)
-class LinkedDiscount:
-    """The discount factor of a regime whose edges land in its own period at some age.
-
-    The regime's aggregator is linear, so its value at a utility of zero and a
-    continuation of one is its discount factor: one where the edges stay in the period.
-    """
-
-    aggregator: Callable[..., FloatND]
-    discount: FactorFunction
-
-    @property
-    def addresses(self) -> tuple[ParamAddress, ...]:
-        return self.discount.addresses
-
-    def __call__(self, *, values: VarValues, period: Period, params: Params) -> FloatND:
-        return self.aggregator(
-            utility=jnp.zeros(()),
-            CE=jnp.ones(()),
-            discount_factor=self.discount(values=values, period=period, params=params),
-            period=period,
-        )
 
 
 @dataclass(frozen=True, eq=False)

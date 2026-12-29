@@ -68,6 +68,9 @@ def _build(  # noqa: C901, PLR0911 - one branch per factor kind
     val = evaluate(fn=f.fn, scope=scope, grids=grids, period=period, params=ctx.params)
     if f.kind == "mask":
         return tb.Table(None, scope, val.astype(bool))
+    if f.kind == "agg_arg":
+        # an aggregator reads a code or a period as the integer it is
+        return tb.Table(jnp.asarray(val), scope)
     if f.kind not in ("weight", "regime_weight", "discount", "outer_weight"):
         return tb.Table(val.astype(jnp.result_type(float)), scope)
     if f.out_var is None:

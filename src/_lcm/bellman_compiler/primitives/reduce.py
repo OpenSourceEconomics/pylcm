@@ -3,6 +3,9 @@
 - impl: add the tables under their masks and reduce by the action's semiring;
 - members: the members' common choice, by the Pareto-weighted objective, each member
   keeping its own value at it (`tables.collective_max`);
+- decoupled: the choice of the objective, with the stored value there
+  (`tables.decoupled_max`), or the stored value's mean over the smoothed choice
+  (`tables.decoupled_logsumexp`);
 - stream: the max in blocks of the schedule's width, folded as it runs.
 """
 
@@ -12,7 +15,7 @@ import jax
 import jax.numpy as jnp
 
 from _lcm.bellman_compiler.ir.algebra import Semiring
-from _lcm.bellman_compiler.ir.graph import MEMBER, VarName
+from _lcm.bellman_compiler.ir.graph import MEMBER, PROFILE, VarName
 from _lcm.bellman_compiler.ir.steps import Step
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import (
@@ -92,6 +95,32 @@ def _members(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     return table
 
 
+def _decoupled(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
+    if ctx.schedule.stream and ctx.schedule.stream[0] == step.id:
+        msg = "a streamed max over a regime that chooses and stores two values"
+        raise NotImplementedError(msg)
+    added = _added(ctx=ctx, step=step, env=env)
+    if PROFILE not in added.axes:
+        # the terms that read these actions enter both values alike
+        return _impl(ctx=ctx, step=step, env=env)
+    semiring = ctx.ir.semiring_of(step.reduces[0])
+    scale = semiring.scale_value(params=ctx.params)
+    out = (
+        tb.decoupled_max(t=added, axes_out=step.axes, profile=PROFILE)
+        if semiring.name == "max"
+        else tb.decoupled_logsumexp(
+            t=added, axes_out=step.axes, profile=PROFILE, scale=scale
+        )
+    )
+    return _with_unread(
+        out=out,
+        added=added,
+        sizes=frozendict({a: ctx.ir.vars[a].size for a in step.reduces}),
+        semiring=semiring,
+        scale=scale,
+    )
+
+
 def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     """Return the max over one action in blocks of `width`, folded as it runs."""
     if not ctx.schedule.stream:
@@ -157,6 +186,7 @@ PRIMITIVE = Primitive(
     table_bytes=masked_table_bytes,
     impl=_impl,
     members=_members,
+    decoupled=_decoupled,
     stream=_stream,
     doc=__doc__ or "",
 )

@@ -48,6 +48,8 @@ def _match(*, ir: BellmanIR, factor: Factor, action: VarName) -> SwitchMatch | N
 def _one_agent(*, target: SwitchMatch) -> str:
     if target.ir.collective:
         return "the members choose jointly, so the max is not each member's own"
+    if target.ir.decoupled:
+        return "one aggregator chooses and another is stored, so it is no plain max"
     return ""
 
 

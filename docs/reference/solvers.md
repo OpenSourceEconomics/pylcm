@@ -377,6 +377,23 @@ choice by the Pareto-weighted objective, with GridSearch's tie-breaking, and kee
 member's own value at it. The Pareto weights must be constants; taste shocks and
 nonlinear aggregators in such a regime are not lowered yet.
 
+A regime's Koopmans aggregator `W(utility, CE, ...)` can be any function, and its other
+arguments can be parameters, regime functions, states, actions, `age` and `period`:
+
+- `utility + weight * CE` is recognized from the function's body, whatever the weight is
+  called and reads. It is solved like the default aggregator, and it works with taste
+  shocks, current-period shocks and several members who share it.
+- Any other function is evaluated at every combination of states and actions that its
+  utility, continuation and arguments read, before the first maximization, so it saves
+  less than a discounted sum. It is refused with taste shocks, with current-period
+  shocks and in a regime with several members.
+- `Decoupled(objective=..., value=...)` follows the same two rules: if both functions are
+  discounted sums, it also works with taste shocks. At a near-tie of the objective, where
+  two actions agree to rounding, the solve can take the other action than `GridSearch`,
+  and the stored value is then the other action's, which can differ by more than rounding.
+  It is refused in a regime with several members.
+- A different aggregator for each member is refused.
+
 A regime with a [composition action](collective_regimes.md) is solved by evaluating each
 destination's ordinary problem exactly at the projected state, as its own factored
 program over the source grid, and applying the composition rule to those values:

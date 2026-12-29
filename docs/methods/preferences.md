@@ -87,10 +87,10 @@ solve a second model without actions that takes the policy as a parameter; the
 [beta-delta notebook](../explanations/beta_delta.ipynb) shows how. For an average,
 discount the utilities along simulated paths. The stored value is read off away from its
 own maximum, so grid error in the chosen action enters it at first order. Only
-`GridSearch` solves a `Decoupled` regime. Such a regime declares no composition action.
-To let the current self choose differently there, use a `Phased` aggregator. Another
-regime's decision on the composition reads a `Decoupled` regime at the values its solve
-publishes, the stored values where its objective chooses.
+`GridSearch` and `FactoredGridSearch` solve a `Decoupled` regime. Such a regime declares
+no composition action. To let the current self choose differently there, use a `Phased`
+aggregator. Another regime's decision on the composition reads a `Decoupled` regime at
+the values its solve publishes, the stored values where its objective chooses.
 
 Solver support for nonlinear certainty equivalents is narrower than support for linear
 expectations:
