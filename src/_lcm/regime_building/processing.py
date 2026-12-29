@@ -979,7 +979,13 @@ def prepare_regime_builder(
         ]
         _fail_if_an_argument_names_another_regimes_variable(
             regime_name=regime_name,
-            branches=binding.params_template,
+            # Generated slots (including corr) are owned by the group.
+            branches=frozendict(
+                {
+                    name: binding.params_template[name]
+                    for name in in_message_order(binding.callable_parameters)
+                }
+            ),
             variable_owners=variable_owners,
             reader=f"The law of shock group '{group_name}' in regime '{regime_name}'",
         )

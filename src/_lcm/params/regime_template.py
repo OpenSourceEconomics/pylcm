@@ -59,7 +59,7 @@ from _lcm.typing import (
     StateName,
     TransitionFunctionName,
 )
-from _lcm.utils.containers import in_message_order, unique_in_order
+from _lcm.utils.containers import in_message_order
 from _lcm.utils.error_messages import format_messages, path_segment_name_errors
 from _lcm.utils.functools import is_user_function
 from lcm.certainty_equivalent import CertaintyEquivalent
@@ -572,7 +572,7 @@ def create_variable_owners(
     user_regimes: frozendict[RegimeName, UserRegime],
     regime_names: tuple[RegimeName, ...],
 ) -> frozendict[ReferenceName, tuple[RegimeName, ...]]:
-    """Return the regimes declaring each state or action of the model.
+    """Index states and actions by name and by their readable code aliases.
 
     Args:
         user_regimes: User-form regimes, keyed by name.
@@ -583,12 +583,34 @@ def create_variable_owners(
         regimes declaring it, in model order.
 
     """
-    owners: dict[ReferenceName, list[RegimeName]] = {}
-    for regime_name in regime_names:
-        regime = user_regimes[regime_name]
-        for name in unique_in_order((*regime.states, *regime.actions)):
-            owners.setdefault(name, []).append(regime_name)
-    return frozendict({name: tuple(names) for name, names in owners.items()})
+    names_by_owner = frozendict(
+        {
+            owner: frozenset(
+                (
+                    *regime.states,
+                    *regime.actions,
+                    *(
+                        f"{name}_code"
+                        for name in (
+                            *_declared_categoricals(regime),
+                            *_process_states(regime),
+                        )
+                    ),
+                )
+            )
+            for owner in regime_names
+            for regime in (user_regimes[owner],)
+        }
+    )
+    names = frozenset(name for owner in regime_names for name in names_by_owner[owner])
+    return frozendict(
+        {
+            name: tuple(
+                owner for owner in regime_names if name in names_by_owner[owner]
+            )
+            for name in in_message_order(names)
+        }
+    )
 
 
 def _physical_edge_names(
@@ -2344,11 +2366,14 @@ def _arguments_naming_another_regimes_variable(
             if reader is None
             else reader
         )
+        stem = key.removesuffix("_code")
+        variable = stem if stem in variable_owners else key
+        kind = f"the code of '{variable}'" if variable != key else "a state or action"
         errors.append(
-            f"{introduction} reads '{key}', a state or action of regime(s) "
+            f"{introduction} reads '{key}', {kind} of regime(s) "
             f"{owners} only. It is evaluated on the states and actions of "
             f"'{regime_name}', where '{key}' has no value, so the argument would "
-            f"silently become a parameter. Declare '{key}' in '{regime_name}', or "
+            f"silently become a parameter. Declare '{variable}' in '{regime_name}', or "
             "rename the argument if it is a parameter."
         )
     return tuple(errors)

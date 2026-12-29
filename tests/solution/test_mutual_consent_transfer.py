@@ -50,6 +50,7 @@ from lcm.typing import (
     DiscreteAction,
     DiscreteState,
     FloatND,
+    IntND,
     Period,
     ScalarInt,
     UserFunction,
@@ -1530,17 +1531,34 @@ def _paid_to_m(*, share: ContinuousAction) -> FloatND:
     return 4.0 * (1.0 - share)
 
 
+def _legal_share_by_result(*, law: IntND) -> FloatND:
+    return jnp.where(law > 5, 0.75, 0.25)
+
+
+def _new_law() -> IntND:
+    return jnp.asarray(1, dtype=jnp.int32)
+
+
+def _cost_of_law(*, law: DiscreteAction) -> FloatND:
+    return -1.0 * law
+
+
 def _legal_share_model(
-    *, default: UserFunction, law: DiscreteGrid, staged: bool = False
+    *, default: UserFunction, law: DiscreteGrid | None, staged: bool = False
 ) -> Model:
-    """Both members want to leave and share a payment of 4 at the default."""
+    """Both members want to leave and share a payment of 4 at the default.
+
+    Without a grid, `law` is a function of the couple, and an action of a regime that
+    has nothing to do with the couple.
+    """
     regimes = {
         "couple": Regime(
-            states={"law": law},
+            states={} if law is None else {"law": law},
             functions={
+                **({"law": _new_law} if law is None else {}),
                 "utility": CollectiveUtility(
                     utilities={"f": _no_utility, "m": _no_utility}, tie_order=("f", "m")
-                )
+                ),
             },
             composition_action=CompositionAction(
                 rule=MutualConsent(
@@ -1564,7 +1582,11 @@ def _legal_share_model(
         "single_f": Regime(functions={"utility": _no_utility}),
         "single_m": Regime(functions={"utility": _no_utility}),
     }
-    if staged:
+    if law is None:
+        regimes["idle"] = Regime(
+            actions={"law": _LAW_VALUES}, functions={"utility": _cost_of_law}
+        )
+    elif staged:
         regimes["idle"] = Regime(functions={"utility": _no_utility})
     return Model(
         n_periods=1,
@@ -1575,9 +1597,9 @@ def _legal_share_model(
         if staged
         else None,
         regimes=regimes,
-        regime_id_class=_StagedHousehold if staged else _Household,
+        regime_id_class=_StagedHousehold if "idle" in regimes else _Household,
         initial_nodes=InitialNodes(
-            by_period={0: ("couple", "idle") if staged else "couple"}
+            by_period={0: ("couple", "idle") if "idle" in regimes else "couple"}
         ),
         edges={},
     )
@@ -1628,6 +1650,18 @@ def test_the_transfer_default_reads_values_and_codes_as_other_functions_do(
     np.testing.assert_allclose(
         _own_values(frame.sort_values("agent_id")), expected.reshape(-1), rtol=1e-6
     )
+
+
+def test_the_transfer_default_reads_the_result_of_a_function_as_it_is() -> None:
+    """The couple's function `law` returns 1, so the first law holds: 1 to 3.
+
+    The action `law` of another regime takes the values 0 and 10. It must not turn the
+    result 1 into 10.
+    """
+    solution = _legal_share_model(default=_legal_share_by_result, law=None).solve(
+        params={}, log_level="off"
+    )
+    np.testing.assert_allclose(solution.values[0]["couple"], [1.0, 3.0], rtol=1e-6)
 
 
 def test_a_transfer_default_indexing_an_array_by_a_value_is_refused() -> None:
