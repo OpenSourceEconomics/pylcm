@@ -38,9 +38,13 @@ if TYPE_CHECKING:
     # The class of every numerical leaf a model-authoritative artifact declares.
     type ArtifactLeafArray = jax.Array
     # Any value in an artifact graph: the payload, a container or leaf inside it, or
-    # its static metadata.
+    # its static metadata. A template the engine builds has abstract leaves.
     type ArtifactValue = (
-        ArtifactPayload | ArtifactLeafValue | InertMetadata | tuple[ArtifactValue, ...]
+        ArtifactPayload
+        | ArtifactLeafValue
+        | jax.ShapeDtypeStruct
+        | InertMetadata
+        | tuple[ArtifactValue, ...]
     )
 else:
     # These are inputs to the artifact validator. An isinstance check can run

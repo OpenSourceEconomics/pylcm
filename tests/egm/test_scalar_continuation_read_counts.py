@@ -79,7 +79,7 @@ def test_scalar_owned_read_counts_actual_first_node_and_rescore_activity() -> No
     carries = context["next_regime_to_continuation"]
     carry = carries["child"]
     assert isinstance(carry, EGMCarry)
-    leaves = carry.leaves()
+    leaves = carry.arrays()
     grid, value, marginal = (
         leaves[("endog_grid",)],
         leaves[("value",)],

@@ -95,7 +95,12 @@ class _LazyEntry(ABC):
             raise TypeError("Lazy materialization requires an exact template snapshot.")
         template = _reconstruct_artifact_from_template_snapshot(
             template_snapshot=template_snapshot,
-            leaves=tuple(template_snapshot.leaves),
+            leaves=tuple(
+                jax.numpy.zeros(leaf.shape, leaf.dtype)
+                if isinstance(leaf, jax.ShapeDtypeStruct)
+                else leaf
+                for leaf in template_snapshot.leaves
+            ),
         )
         return self.materialize(template=template), array_copier
 

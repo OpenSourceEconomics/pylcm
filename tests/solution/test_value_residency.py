@@ -1,4 +1,7 @@
-"""The only value arrays a solve keeps on the device are values it has computed.
+"""A model and its solve keep no placeholder arrays on the device.
+
+Building a model with an endogenous-grid solver leaves no array of the shape of a
+continuation it publishes. The other tests concern the solve of value arrays.
 
 No placeholder of a value array's shape is resident at any point of the solve,
 neither before the first period nor while a later one runs. A computed value is
@@ -27,6 +30,8 @@ from tests.solution.test_period_target_value_reads import (
     _gated_model,
     _three_regime_model,
 )
+from tests.test_models import n_nbegm_toy, nbegm_brute_child_toy
+from tests.test_models.deterministic import dcegm_variants
 
 # Shape, dtype name and buffer address of one live array.
 type _Resident = tuple[tuple[int, ...], str, int]
@@ -38,6 +43,49 @@ def _live_multi_axis_arrays() -> frozenset[_Resident]:
         for array in jax.live_arrays()
         if array.ndim >= 2
     )
+
+
+def _negm_model() -> Model:
+    return n_nbegm_toy.build_model(variant="negm")
+
+
+def _nnbegm_model() -> Model:
+    return n_nbegm_toy.build_model(variant="n_nbegm")
+
+
+def _dcegm_model() -> Model:
+    return dcegm_variants.get_full_model(solver="dcegm", n_periods=3)
+
+
+def _nbegm_model_with_a_grid_search_child() -> Model:
+    return nbegm_brute_child_toy.build_model(young_variant="nbegm")
+
+
+@pytest.mark.parametrize(
+    "build_model",
+    [
+        _negm_model,
+        _nnbegm_model,
+        _dcegm_model,
+        _nbegm_model_with_a_grid_search_child,
+    ],
+)
+def test_building_an_endogenous_grid_model_keeps_no_continuation_placeholder(
+    build_model: Callable[[], Model],
+) -> None:
+    """No array of a continuation's shape stays alive after the model is built."""
+    before = _live_multi_axis_arrays()
+    model = build_model()
+    after = _live_multi_axis_arrays()
+    continuation_layouts = {
+        (leaf.shape, leaf.dtype.name)
+        for regime in model._regimes.values()
+        for leaf in jax.tree.leaves(regime.solution.continuation_template)
+    }
+    assert any(len(shape) >= 2 for shape, _ in continuation_layouts)
+    assert [
+        resident for resident in after - before if resident[:2] in continuation_layouts
+    ] == []
 
 
 @pytest.mark.parametrize(

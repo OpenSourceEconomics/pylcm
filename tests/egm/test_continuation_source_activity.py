@@ -113,12 +113,12 @@ def test_retained_conditional_reads_survive_publication_rejection(
     assert data is not None
     supported = data.node_kind == QueryNodeKind.FINITE
     assert bool(jnp.any(supported))
-    assert bool(jnp.all(jnp.isfinite(carry.leaves()[("value",)])[supported]))
+    assert bool(jnp.all(jnp.isfinite(carry.arrays()[("value",)])[supported]))
     # Three distinct Euler source candidates query the actual child at -.125,.5,1.
     # Its constrained prefix is positive and below .5, so precisely one is below.
     child = context["next_regime_to_continuation"]["child"]
     assert isinstance(child, EGMCarry)
-    first = child.leaves()[("endog_grid",)][0]
+    first = child.arrays()[("endog_grid",)][0]
     assert 0.0 < first < 0.5
     np.testing.assert_array_equal(
         mapped.continuation_read_counts, [1, 3] if source_active else [0, 0]

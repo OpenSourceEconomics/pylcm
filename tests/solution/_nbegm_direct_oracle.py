@@ -345,9 +345,13 @@ def direct_oracle_period(  # noqa: PLR0915
     # Captures preserve the solved child payloads. The numerical oracle reads
     # those economic inputs independently of the production argument adapter,
     # which may split a marginal leaf out of the continuation tree for donation.
+    # A regime that is not solved in the next period has a template without data.
     carries = {
         name: _numpy_carry(carry)
         for name, carry in context["next_regime_to_continuation"].items()
+        if not any(
+            isinstance(leaf, jax.ShapeDtypeStruct) for leaf in jax.tree.leaves(carry)
+        )
     }
     dtype = np.asarray(kwargs[statics.liquid_name]).dtype
     liquid_grid = np.asarray(kwargs[statics.liquid_name], dtype=np.float64)

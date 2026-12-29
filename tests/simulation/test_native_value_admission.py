@@ -650,7 +650,7 @@ def _pytree_archive_owner(
         original_inputs=SimulationEntryInputs(arrays=()),
         solution=loaded,
         model_roots=(
-            declaration.leaves,
+            tuple(leaf for leaf in declaration.leaves if isinstance(leaf, jax.Array)),
             retained_artifact_authority_buffers(authority=authority),
         ),
         devices=(jax.devices()[0],),

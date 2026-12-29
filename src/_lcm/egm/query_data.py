@@ -12,6 +12,7 @@ import numpy as np
 
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.grids.discrete import read_at_codes
+from lcm._solver_api.replay import ContinuationLeaf
 from lcm.typing import BoolND, FloatND, IntND, ScalarInt
 lazy from _lcm.typing import PytreeChild
 
@@ -88,7 +89,7 @@ class EGMQueryData:
                 "Query data requires exactly one complete corner representation."
             )
 
-    def leaves(self) -> frozendict[tuple[str, ...], NumericQueryLeaf]:
+    def leaves(self) -> frozendict[tuple[str, ...], ContinuationLeaf]:
         """Expose original array objects under their declared nested field paths."""
         return frozendict(_query_record_leaves(record=self, prefix=()))
 
@@ -130,7 +131,7 @@ def select_query_data(
 
 def _query_record_leaves(
     *, record: QueryRecord, prefix: tuple[str, ...]
-) -> tuple[tuple[tuple[str, ...], NumericQueryLeaf], ...]:
+) -> tuple[tuple[tuple[str, ...], ContinuationLeaf], ...]:
     leaves = []
     for attribute in fields(record):
         value = getattr(record, attribute.name)
@@ -140,7 +141,7 @@ def _query_record_leaves(
         if isinstance(value, (EGMQueryData, EGMLiquidCornerData)):
             leaves.extend(_query_record_leaves(record=value, prefix=path))
         else:
-            leaves.append((path, cast("NumericQueryLeaf", value)))
+            leaves.append((path, cast("ContinuationLeaf", value)))
     return tuple(leaves)
 
 

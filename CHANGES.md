@@ -5,6 +5,16 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Models with endogenous-grid solvers hold less device memory
+
+- A model with an `EGM`, `DCEGM`, `NBEGM`, `NEGM` or `NNBEGM` regime kept one array of
+  zeros of the size of the regime's continuation on the device as long as the model
+  existed. It now keeps only the shape and the type. Values, choices and simulations do
+  not change, and saved solutions still load.
+- With `device_memory_bytes` set, `solve` made copies of the zero arrays that describe
+  policies and continuations, and the memory plan did not count them. There are no such
+  arrays any more. A custom solver that declares a template with arrays works as before.
+
 ### `NBEGM` sees a budget interval between two liquid grid points
 
 - **Some values were wrong.** This concerns `NBEGM` regimes whose only state is liquid

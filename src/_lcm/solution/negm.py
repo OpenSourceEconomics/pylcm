@@ -697,7 +697,7 @@ class NEGM(TwoMarginSolver):
                     if query_model is None
                     else replace(layout, query_spec=query_model.authority)
                 ),
-            ),
+            ).without_data(),
             # Both inner margins are solved by the inner solver, so both sets of
             # parameter-dependent preconditions still apply to this regime.
             param_checks=(*adjuster_kernels.param_checks, *keeper_param_checks),
@@ -1833,7 +1833,7 @@ def _stack_carry_template(
     if template is None:
         return None
     if template.query_data_for_transport() is None:
-        leaves = template.leaves()
+        leaves = template.arrays()
         return EGMCarry(
             endog_grid=_broadcast_over_candidates(
                 arr=leaves[("endog_grid",)], n_candidates=n_candidates
@@ -1866,7 +1866,7 @@ def _stack_owned_carry_template[M: DatedGenerationMaterializer](
         raise UnsupportedOperationError(
             "Owned NEGM carry stacking requires its original query-free template."
         )
-    leaves = template.leaves()
+    leaves = template.arrays()
     stacked: dict[str, FloatND] = {}
     for name in ("endog_grid", "value", "marginal_utility"):
         stacked[name], materializer = materializer.with_validation(

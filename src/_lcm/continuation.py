@@ -7,16 +7,18 @@ adds every layout property a reading parent needs.
 """
 
 from collections.abc import Hashable
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from dataclasses import field as dataclass_field
-from typing import Literal
+from typing import Literal, Self
 
+import jax
 import jax.numpy as jnp
 from dags import get_ancestors
 
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.egm.carry import EGMCarry
 from _lcm.post_decision_bound import PostDecisionBoundSpec
+from lcm._solver_api.replay import ContinuationLeaf
 from lcm.solver_api import EGM_CONTINUATION, ArtifactKey, ContinuationArtifact
 from lcm.typing import (
     ActionName,
@@ -520,7 +522,7 @@ class ContinuationSpec:
 
 @dataclass(frozen=True, kw_only=True)
 class EGMContinuationSpec(ContinuationSpec):
-    """Concrete EGM continuation template bundled with its static layout."""
+    """EGM continuation template bundled with its static layout."""
 
     template: EGMCarry
     """All-finite payload with the exact shapes used for rolling and lowering."""
@@ -547,6 +549,19 @@ class EGMContinuationSpec(ContinuationSpec):
                     "Query authority disagrees with conditional layout flags."
                 )
             validate_query_template(template=self.template, spec=spec)
+
+    def without_data(self) -> Self:
+        """Return the spec with abstract leaves: shape, dtype and placement only.
+
+        Every shipped solver publishes its spec in this form. Programs are lowered
+        against the template and never called with it, so it holds no device memory.
+        """
+        return replace(self, template=jax.tree.map(_abstract_leaf, self.template))
+
+
+def _abstract_leaf(leaf: ContinuationLeaf) -> jax.ShapeDtypeStruct:
+    """Describe one template leaf on the devices it is placed on."""
+    return jax.ShapeDtypeStruct(leaf.shape, leaf.dtype, sharding=leaf.sharding)
 
 
 def validate_query_template(  # noqa: C901, PLR0912

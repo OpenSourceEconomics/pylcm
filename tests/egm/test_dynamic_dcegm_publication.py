@@ -904,24 +904,20 @@ def test_canonical_dc_template_retains_exact_conditional_shapes_and_authority(
     assert continuation.template.endog_grid.shape == (2, 3, 2, 2, capacity)
     assert data.savings.shape == (2, 3, 2, 2, capacity)
     assert data.floor_used.shape == (2, 3, 2)
-    np.testing.assert_array_equal(data.floor_used, np.zeros((2, 3, 2)))
-    np.testing.assert_array_equal(data.node_kind, np.zeros(data.node_kind.shape))
-    np.testing.assert_array_equal(data.link_valid, np.zeros(data.link_valid.shape))
+    assert all(
+        isinstance(leaf, jax.ShapeDtypeStruct)
+        for leaf in jax.tree.leaves(continuation.template)
+    )
     if asset:
         assert data.corner_continuation is None
         corner = data.liquid_corner_data
         assert corner is not None
         assert corner.continuation.shape == (2, 3, 2, 2, 5, 1)
-        np.testing.assert_array_equal(
-            corner.direct_marginal, np.zeros((2, 3, 2, 2, 5, 1))
-        )
+        assert corner.direct_marginal.shape == (2, 3, 2, 2, 5, 1)
     else:
         assert data.liquid_corner_data is None
         assert data.corner_continuation is not None
         assert data.corner_continuation.shape == (2, 3, 2, 2, 1)
-        np.testing.assert_array_equal(
-            data.corner_continuation, np.zeros((2, 3, 2, 2, 1))
-        )
 
 
 @pytest.mark.parametrize("asset", [False, True])
@@ -1011,7 +1007,9 @@ def test_dc_period_adapter_preserves_source_failure_before_outer_acceptance(
     assert len(installed) == 1
     built, context = installed[0]
     assert isinstance(built.continuation_spec, EGMContinuationSpec)
-    carry = built.continuation_spec.template
+    carry = jax.tree.map(
+        lambda leaf: jnp.zeros(leaf.shape, leaf.dtype), built.continuation_spec.template
+    )
     policy = EGMSimPolicy(
         endog_grid=carry.endog_grid,
         policy=carry.endog_grid,

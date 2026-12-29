@@ -240,13 +240,13 @@ def test_dynamic_egm_corner_publishes_analytic_marginal(
     carry = output.continuations[EGM_CONTINUATION]
     assert isinstance(carry, EGMCarry)
     np.testing.assert_array_almost_equal(
-        carry.leaves()[("marginal_utility",)][1],
+        carry.arrays()[("marginal_utility",)][1],
         marginal,
         decimal=DECIMAL_PRECISION,
     )
-    np.testing.assert_array_equal(carry.leaves()[("query_data", "savings")][1], floor)
+    np.testing.assert_array_equal(carry.arrays()[("query_data", "savings")][1], floor)
     np.testing.assert_array_almost_equal(
-        carry.leaves()[("query_data", "corner_continuation")],
+        carry.arrays()[("query_data", "corner_continuation")],
         [np.log(3 * floor + 4)],
         decimal=DECIMAL_PRECISION,
     )
@@ -348,9 +348,9 @@ def test_dynamic_egm_query_rejects_foreign_floor_provenance(*, query: float) -> 
     reader, carry, data, pool = scalar_reader(floor=0.5)
     result = reader(
         query=jnp.array([query]),
-        grid=carry.leaves()[("endog_grid",)],
-        value=carry.leaves()[("value",)],
-        marginal=carry.leaves()[("marginal_utility",)],
+        grid=carry.arrays()[("endog_grid",)],
+        value=carry.arrays()[("value",)],
+        marginal=carry.arrays()[("marginal_utility",)],
         data=replace(data, floor_used=jnp.asarray(0.0)),
         pool=pool,
     )
@@ -479,17 +479,17 @@ def test_dynamic_egm_numeric_inverse_uses_translated_offsets() -> None:
     carry = output.continuations[EGM_CONTINUATION]
     assert isinstance(carry, EGMCarry)
     np.testing.assert_array_almost_equal(
-        carry.leaves()[("value",)][1],
+        carry.arrays()[("value",)][1],
         np.log(468.75),
         decimal=DECIMAL_PRECISION,
     )
     np.testing.assert_array_almost_equal(
-        carry.leaves()[("query_data", "savings")][1],
+        carry.arrays()[("query_data", "savings")][1],
         2.5,
         decimal=DECIMAL_PRECISION,
     )
     np.testing.assert_array_almost_equal(
-        carry.leaves()[("marginal_utility",)][1],
+        carry.arrays()[("marginal_utility",)][1],
         0.08,
         decimal=DECIMAL_PRECISION,
     )
@@ -1394,7 +1394,7 @@ def test_dynamic_egm_parent_corner_keeps_derivative_channels_distinct(
     carry = output.continuations[EGM_CONTINUATION]
     assert isinstance(carry, EGMCarry)
     np.testing.assert_array_almost_equal(
-        carry.leaves()[("marginal_utility",)][0], 10.0, decimal=DECIMAL_PRECISION
+        carry.arrays()[("marginal_utility",)][0], 10.0, decimal=DECIMAL_PRECISION
     )
     np.testing.assert_array_almost_equal(
         output.value[0], np.log(0.4125), decimal=DECIMAL_PRECISION

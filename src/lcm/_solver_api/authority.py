@@ -64,6 +64,9 @@ type _ConstructionPlan = (
     | _ArtifactTuplePlan
     | _ArtifactDataclassPlan
 )
+# One leaf of an authority's template: an array a plugin declared, or the abstract
+# shape and dtype of a leaf the engine describes itself.
+type _TemplateLeaf = jax.Array | jax.ShapeDtypeStruct
 # A JAX key path as `jax.tree_util.tree_flatten_with_path` reports it.
 type _JaxKeyPath = tuple[
     jax.tree_util.GetAttrKey
@@ -127,7 +130,7 @@ class _CanonicalArtifactTemplate:
     payload: ArtifactPayload
     tree: jax.tree_util.PyTreeDef
     leaf_paths: tuple[TreePath, ...]
-    leaves: tuple[jax.Array, ...]
+    leaves: tuple[_TemplateLeaf, ...]
     construction_plan: _ConstructionPlan
 
 
@@ -159,7 +162,9 @@ class ArtifactAuthority:
     """Exact runtime class of the payload; `jax.Array` for a bare array."""
     template: UncheckedArtifact | None
     """Engine-built payload of the declared layout, or `None` for an artifact the model
-    declares but never publishes in this cell.
+    declares but never publishes in this cell. The leaves of a template a shipped solver
+    declares are abstract, a `jax.ShapeDtypeStruct` each; a template an external solver
+    declares keeps its arrays.
     """
     container_runtime_types: _ContainerRuntimeTypesBoundary = field(
         default_factory=frozendict
@@ -286,7 +291,7 @@ class ArtifactAuthority:
 
         template = self.template
         template_snapshot: _CanonicalArtifactTemplate | None = None
-        public_template_leaves: tuple[jax.Array, ...] = ()
+        public_template_leaves: tuple[_TemplateLeaf, ...] = ()
         if template is None:
             if containers or leaves:
                 raise ValueError(
@@ -375,7 +380,7 @@ class _ArtifactAuthorityTemplateBinding:
     container_runtime_types: frozendict[TreePath, ArtifactRuntimeType]
     leaves: frozendict[TreePath, LeafAuthority]
     snapshot: _CanonicalArtifactTemplate | None
-    public_template_leaves: tuple[jax.Array, ...]
+    public_template_leaves: tuple[_TemplateLeaf, ...]
 
 
 def _sealed_mapping[K, V](value: frozendict[K, V]) -> frozendict[K, V]:
@@ -409,7 +414,7 @@ def _template_binding(
     *,
     authority: ArtifactAuthority,
     snapshot: _CanonicalArtifactTemplate | None,
-    public_template_leaves: tuple[jax.Array, ...],
+    public_template_leaves: tuple[_TemplateLeaf, ...],
 ) -> _ArtifactAuthorityTemplateBinding:
     """Return the template binding `authority` holds from its construction on."""
     if type(authority) is not ArtifactAuthority:
@@ -417,7 +422,8 @@ def _template_binding(
     if snapshot is not None and type(snapshot) is not _CanonicalArtifactTemplate:
         raise TypeError("Artifact template bindings require an exact snapshot.")
     if type(public_template_leaves) is not tuple or any(
-        not isinstance(leaf, jax.Array) for leaf in public_template_leaves
+        not isinstance(leaf, jax.Array | jax.ShapeDtypeStruct)
+        for leaf in public_template_leaves
     ):
         raise TypeError("Artifact template bindings require exact public leaves.")
     return _ArtifactAuthorityTemplateBinding(
@@ -517,7 +523,7 @@ def _artifact_authority_template_snapshot[C: _ArrayCopier | None](
     ):
         declaration = leaves[path]
         if (
-            public_leaf.is_deleted()
+            (isinstance(public_leaf, jax.Array) and public_leaf.is_deleted())
             or tuple(public_leaf.shape) != declaration.shape
             or np.dtype(public_leaf.dtype) != np.dtype(declaration.dtype)
         ):
@@ -803,6 +809,15 @@ def _copy_artifact_array_leaf[C: _ArrayCopier | None](
             f"{label} cannot be copied with exact shape, dtype, and sharding."
         )
     return copied, owner
+
+
+def _own_template_leaf[C: _ArrayCopier | None](
+    *, leaf: _TemplateLeaf, label: str, array_copier: C
+) -> tuple[_TemplateLeaf, C]:
+    """Detach one template leaf; an abstract leaf holds no buffer to copy."""
+    if isinstance(leaf, jax.ShapeDtypeStruct):
+        return jax.ShapeDtypeStruct(leaf.shape, leaf.dtype), array_copier
+    return _copy_artifact_array_leaf(leaf=leaf, label=label, array_copier=array_copier)
 
 
 def _snapshot_pytree_def(
@@ -1410,7 +1425,7 @@ def _snapshot_artifact_construction_plan(
 
 
 def _reconstruct_plan_node(  # noqa: C901, PLR0912
-    *, node: _ConstructionPlan, leaves: tuple[ArtifactLeafValue, ...]
+    *, node: _ConstructionPlan, leaves: tuple[ArtifactLeafValue | _TemplateLeaf, ...]
 ) -> ArtifactValue:
     """Build one node of an owned payload graph from the plan and its leaves."""
     node_type = type(node)
@@ -1501,7 +1516,7 @@ def _reconstruct_plan_node(  # noqa: C901, PLR0912
 
 
 def _reconstruct_artifact_from_plan(
-    *, plan: _ConstructionPlan, leaves: tuple[ArtifactLeafValue, ...]
+    *, plan: _ConstructionPlan, leaves: tuple[ArtifactLeafValue | _TemplateLeaf, ...]
 ) -> ArtifactPayload:
     """Build an owned payload graph without invoking plugin-owned code."""
     # The root of a construction plan always rebuilds the payload itself.
@@ -1654,7 +1669,7 @@ def _validate_artifact_value_against_plan(
     *,
     payload: UncheckedArtifact,
     plan: _ConstructionPlan,
-    leaves: tuple[ArtifactLeafValue, ...],
+    leaves: tuple[ArtifactLeafValue | _TemplateLeaf, ...],
 ) -> None:
     """Validate one exposed graph against private leaf identities, callback-free."""
     actual_leaves = _artifact_leaf_values_from_plan(
@@ -1672,7 +1687,7 @@ def _validate_artifact_value_against_plan(
 def _reconstruct_artifact_from_template_snapshot(
     *,
     template_snapshot: _CanonicalArtifactTemplate,
-    leaves: tuple[ArtifactLeafValue, ...],
+    leaves: tuple[ArtifactLeafValue | _TemplateLeaf, ...],
 ) -> ArtifactPayload:
     """Reconstruct with a detached validated plan and no plugin callbacks."""
     if type(template_snapshot) is not _CanonicalArtifactTemplate:
@@ -1705,7 +1720,7 @@ def _validate_cached_artifact_template[C: _ArrayCopier | None](  # noqa: C901, P
 ) -> tuple[
     jax.tree_util.PyTreeDef,
     tuple[TreePath, ...],
-    tuple[jax.Array, ...],
+    tuple[_TemplateLeaf, ...],
     _ConstructionPlan,
     C,
 ]:
@@ -1763,14 +1778,14 @@ def _validate_cached_artifact_template[C: _ArrayCopier | None](  # noqa: C901, P
             leaves=source_leaves,
         )
 
-    canonical_leaves: list[jax.Array] = []
+    canonical_leaves: list[_TemplateLeaf] = []
     for path, leaf in zip(paths, snapshot.leaves, strict=True):
         declaration = leaves[path]
         if declaration.runtime_type is not jax.Array:
             raise TypeError(
                 "Artifact numerical leaves must declare jax.Array as runtime_type."
             )
-        if not isinstance(leaf, jax.Array):
+        if not isinstance(leaf, jax.Array | jax.ShapeDtypeStruct):
             raise TypeError(f"Artifact cached leaf {path!r} is not a JAX array.")
         if tuple(leaf.shape) != declaration.shape or np.dtype(leaf.dtype) != np.dtype(
             declaration.dtype
@@ -1778,7 +1793,7 @@ def _validate_cached_artifact_template[C: _ArrayCopier | None](  # noqa: C901, P
             raise TypeError(
                 f"Artifact cached leaf {path!r} differs from leaf authority."
             )
-        copied, array_copier = _copy_artifact_array_leaf(
+        copied, array_copier = _own_template_leaf(
             leaf=leaf,
             label=f"Artifact cached leaf {path!r}",
             array_copier=array_copier,
@@ -1856,7 +1871,7 @@ def _canonicalize_declared_template_snapshot(
         container_runtime_types=containers,
     )
 
-    canonical_leaves: list[jax.Array] = []
+    canonical_leaves: list[_TemplateLeaf] = []
     for path, leaf in with_paths:
         normalized = _normalize_jax_tree_path(path)
         declaration = leaves[normalized]
@@ -1865,7 +1880,7 @@ def _canonicalize_declared_template_snapshot(
                 "Artifact numerical leaves must declare jax.Array as runtime_type."
             )
         if not (
-            isinstance(leaf, jax.Array | np.ndarray | np.generic)
+            isinstance(leaf, jax.Array | jax.ShapeDtypeStruct | np.ndarray | np.generic)
             or any(type(leaf) is allowed for allowed in (bool, int, float))
         ):
             raise TypeError(f"Artifact template leaf {normalized!r} is not numerical.")
@@ -1877,7 +1892,9 @@ def _canonicalize_declared_template_snapshot(
             raise ValueError(
                 f"Artifact template leaf {normalized!r} differs from leaf authority."
             )
-        canonical = jax.numpy.asarray(leaf)
+        canonical = (
+            leaf if isinstance(leaf, jax.ShapeDtypeStruct) else jax.numpy.asarray(leaf)
+        )
         if tuple(canonical.shape) != declaration.shape or np.dtype(
             canonical.dtype
         ) != np.dtype(declaration.dtype):
@@ -1885,7 +1902,7 @@ def _canonicalize_declared_template_snapshot(
                 f"The active JAX profile cannot preserve artifact leaf {normalized!r}."
             )
         canonical_leaves.append(
-            _copy_artifact_array_leaf(
+            _own_template_leaf(
                 leaf=canonical,
                 label=f"Artifact template leaf {normalized!r}",
                 array_copier=None,
@@ -1936,15 +1953,17 @@ def _snapshot_artifact_template_once[C: _ArrayCopier | None](
         container_runtime_types=containers,
     )
     owned_tree = _snapshot_pytree_def(tree)
-    canonical_leaves: list[jax.Array] = []
+    canonical_leaves: list[_TemplateLeaf] = []
     for path, leaf in with_paths:
         normalized = _normalize_jax_tree_path(path)
         if not (
-            isinstance(leaf, jax.Array | np.ndarray | np.generic)
+            isinstance(leaf, jax.Array | jax.ShapeDtypeStruct | np.ndarray | np.generic)
             or any(type(leaf) is allowed for allowed in (bool, int, float))
         ):
             raise TypeError(f"Artifact template leaf {normalized!r} is not numerical.")
-        if array_copier is not None and not isinstance(leaf, jax.Array):
+        if array_copier is not None and not isinstance(
+            leaf, jax.Array | jax.ShapeDtypeStruct
+        ):
             raise ExecutionPlanningError(
                 "Budgeted native artifact templates require original admitted "
                 "JAX leaves; host uploads need their own producer admission."
@@ -1953,7 +1972,11 @@ def _snapshot_artifact_template_once[C: _ArrayCopier | None](
         source_dtype = (
             np.dtype(leaf.dtype) if hasattr(leaf, "dtype") else np.asarray(leaf).dtype
         )
-        canonical = leaf if array_copier is not None else jax.numpy.asarray(leaf)
+        canonical = (
+            leaf
+            if array_copier is not None or isinstance(leaf, jax.ShapeDtypeStruct)
+            else jax.numpy.asarray(leaf)
+        )
         if (
             tuple(canonical.shape) != source_shape
             or np.dtype(canonical.dtype) != source_dtype
@@ -1961,7 +1984,7 @@ def _snapshot_artifact_template_once[C: _ArrayCopier | None](
             raise ValueError(
                 f"The active JAX profile cannot preserve artifact leaf {normalized!r}."
             )
-        copied, array_copier = _copy_artifact_array_leaf(
+        copied, array_copier = _own_template_leaf(
             leaf=canonical,
             label=f"Artifact template leaf {normalized!r}",
             array_copier=array_copier,
@@ -2124,7 +2147,7 @@ def _artifact_authority_from_template_snapshot[C: _ArrayCopier | None](
         applicable=applicable,
         required=required,
     )
-    public_template_leaves: tuple[jax.Array, ...] = ()
+    public_template_leaves: tuple[_TemplateLeaf, ...] = ()
     if template_snapshot is None:
         if container_runtime_types or leaves:
             raise ValueError(

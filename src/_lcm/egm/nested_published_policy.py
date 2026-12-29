@@ -76,7 +76,7 @@ def derive_inner_sim_policy(
         + len(row_passive_state_names)
         + 1
     )
-    leaves = carry.leaves()
+    leaves = carry.arrays()
     if (
         ("policy",) not in leaves
         or leaves[("value",)].shape[-1] != state_grid_values.shape[0]

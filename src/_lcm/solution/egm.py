@@ -906,7 +906,7 @@ class EGM(OneMarginSolver):
                     rows_share_state_grid=True,
                     query_spec=current_model.authority,
                 ),
-            ),
+            ).without_data(),
         )
         return publish_member_axis(kernels=kernels, members=context.members)
 
@@ -1391,6 +1391,10 @@ class _EGMArgumentBuilder:
         next_carry = context.next_regime_to_continuation[self.continuation_target]
         next_carry = cast("EGMCarry", next_carry)
         leaves = next_carry.leaves()
+        next_breakpoints = leaves.get(("breakpoints",))
+        if isinstance(next_breakpoints, jax.ShapeDtypeStruct):
+            # Lowering reads only shapes here, but the law is evaluated on numbers.
+            next_breakpoints = jnp.zeros(next_breakpoints.shape, next_breakpoints.dtype)
         query_data = next_carry.query_data_for_transport()
         (
             effective_savings_grid,
@@ -1402,7 +1406,7 @@ class _EGMArgumentBuilder:
             savings_support,
         ) = self._law_readings(
             flat_params=flat_params,
-            next_breakpoints=leaves.get(("breakpoints",)),
+            next_breakpoints=next_breakpoints,
             period=context.period,
             age=context.ages.values[context.period],
         )
@@ -1417,7 +1421,7 @@ class _EGMArgumentBuilder:
             }
         )
         if self.literal_dc_resources is not None:
-            if leaves.get(("breakpoints",)) is not None:
+            if next_breakpoints is not None:
                 raise TypeError(
                     "A literal DC resource transport cannot read breakpoints."
                 )
@@ -2829,7 +2833,7 @@ class _RegimeMassGuardedCore:
         else:
             bounded = None
             value, carry, *others = evaluated
-        leaves = carry.leaves()
+        leaves = carry.arrays()
         guarded = (
             jnp.where(retains_regime_mass, value, jnp.nan),
             replace(

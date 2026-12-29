@@ -208,6 +208,7 @@ def _assert_finite_query_publication(
             if path == ("floor_used",):
                 np.testing.assert_array_equal(actual, source)
             else:
+                assert isinstance(actual, jax.Array)
                 np.testing.assert_array_equal(actual[:, index], source)
     solution = model._regimes["alive"].solution
     template = solution.continuation_template

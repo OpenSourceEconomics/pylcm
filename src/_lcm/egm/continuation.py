@@ -922,7 +922,7 @@ def _get_child_carry_reader(
         set(read.stochastic_state_names) & read.resources_arg_names
     ) or bool(read.euler_draw_names)
 
-    leaves = carry.leaves()
+    leaves = carry.arrays()
     grid_rows = leaves[("endog_grid",)]
     n_carry_rows = grid_rows.shape[-1]
     flat_search, flat_valid = jax.vmap(prepare_padded_grid)(
@@ -2255,7 +2255,7 @@ def _aggregate_child_choices(
         continuation $\\partial W/\\partial A$.
 
     """
-    leaves = carry.leaves()
+    leaves = carry.arrays()
     n_pad = leaves[("value",)].shape[-1]
     grid_block = read_at_codes(array=leaves[("endog_grid",)], positions=child_index)
     value_block = read_at_codes(array=leaves[("value",)], positions=child_index)

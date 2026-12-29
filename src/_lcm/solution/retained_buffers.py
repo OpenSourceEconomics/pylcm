@@ -210,7 +210,7 @@ def _children(value: _RetainedValue) -> tuple[_RetainedValue, ...]:  # noqa: C90
     if type(value) is _CanonicalValueEntry:
         return (value.value,)
     if type(value) is _CanonicalArtifactEntry:
-        return (value.leaves, value.plan_snapshot.leaves)
+        return (value.leaves, _template_arrays(snapshot=value.plan_snapshot))
     if isinstance(value, _LazyEntry):
         return _lazy_children(value)
     if type(value) is authority_module.ArtifactAuthority:
@@ -257,7 +257,7 @@ def _lazy_children(entry: _LazyEntry) -> tuple[_RetainedValue, ...]:
     with entry._cache.lock:  # noqa: SLF001
         cached = entry._cache.value  # noqa: SLF001
     standard = entry.standard_template_snapshot
-    snapshot_leaves = () if standard is None else (standard.leaves,)
+    snapshot_leaves = () if standard is None else (_template_arrays(snapshot=standard),)
     if cached is persistence._UNLOADED:  # noqa: SLF001
         return snapshot_leaves
     if type(cached) is not persistence._LoadedEntryPayload:  # noqa: SLF001
@@ -266,7 +266,7 @@ def _lazy_children(entry: _LazyEntry) -> tuple[_RetainedValue, ...]:
     return (
         *snapshot_leaves,
         cached.leaves,
-        *(() if template is None else (template.leaves,)),
+        *(() if template is None else (_template_arrays(snapshot=template),)),
     )
 
 
@@ -282,9 +282,18 @@ def _authority_children(
         or authority.leaves is not binding.leaves
     ):
         raise _unsupported(authority)
-    public = binding.public_template_leaves
+    public = tuple(
+        leaf for leaf in binding.public_template_leaves if isinstance(leaf, jax.Array)
+    )
     snapshot = binding.snapshot
-    return (public, *(() if snapshot is None else (snapshot.leaves,)))
+    return (public, () if snapshot is None else _template_arrays(snapshot=snapshot))
+
+
+def _template_arrays(
+    *, snapshot: authority_module._CanonicalArtifactTemplate
+) -> tuple[jax.Array, ...]:
+    """Return the template leaves that hold a buffer; an abstract leaf holds none."""
+    return tuple(leaf for leaf in snapshot.leaves if isinstance(leaf, jax.Array))
 
 
 def _reader_children(value: _RetainedValue) -> tuple[_RetainedValue, ...]:
