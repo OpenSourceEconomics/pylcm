@@ -23,6 +23,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   liquid grid, that period could use the marginal value of wealth from the wrong side of
   the point, or zero.
 
+### Choices at the borrowing limit are no longer dropped by rounding
+
+- **Some values were slightly wrong.** Where the borrowing limit binds, `NEGM` could read
+  savings one rounding step below the limit. It then dropped the best durable choice at
+  single wealth points and used the second best. In a housing model, values were off by up
+  to about 3e-4. With 1,000 or more savings points, the solve could also stop with
+  `query_coverage_missing`.
+
 ### `NBEGM` compares candidates by their value only
 
 - With the default `envelope_arithmetic="ordinary"`, `NBEGM` now takes the candidate with
