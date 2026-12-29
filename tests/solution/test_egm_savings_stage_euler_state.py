@@ -34,15 +34,17 @@ from lcm import (
     StochasticTransition,
     Transition,
     categorical,
+    post_decision_lower_bound,
 )
 from lcm.consumption_savings_regime import ConsumptionSavingsRegime, LiquidMargin
 from lcm.exceptions import ModelInitializationError
 from lcm.regime import Regime as UserRegime
-from lcm.solvers import DCEGM, GridSearch, RFCEnvelope
+from lcm.solvers import DCEGM, ExactEnvelope, GridSearch, RFCEnvelope
 from lcm.typing import (
     BoolND,
     ContinuousAction,
     ContinuousState,
+    DiscreteAction,
     DiscreteState,
     FloatND,
     FunctionName,
@@ -127,6 +129,12 @@ class SavingsStageRegimeId:
 class Health:
     good: ScalarInt
     bad: ScalarInt
+
+
+@categorical(ordered=True)
+class Work:
+    no: ScalarInt
+    yes: ScalarInt
 
 
 def smoothstep_in_band(wealth: ContinuousState) -> FloatND:
@@ -571,3 +579,111 @@ def test_smooth_band_regime_transition_probability_constructs() -> None:
         stay=smooth_stay_prob, die=smooth_death_prob
     )
     assert model.n_periods == N_PERIODS
+
+
+def utility_with_work(
+    *, consumption: ContinuousAction, work: DiscreteAction
+) -> FloatND:
+    return jnp.log(consumption) - 0.35 * work
+
+
+def next_wealth_with_work(*, savings: FloatND, work: DiscreteAction) -> ContinuousState:
+    return 1.03 * savings + 1.0 + 7.0 * work
+
+
+def borrowing_limit(floor: float) -> FloatND:
+    return jnp.asarray(floor)
+
+
+def _limit_model(*, lower: float | UserFunction, has_work: bool) -> Model:
+    """Life cycle with wealth-dependent survival and a borrowing limit."""
+    margin = LiquidMargin(
+        state="wealth",
+        action="consumption",
+        resources="wealth",
+        post_decision_state="savings",
+    )
+    working = ConsumptionSavingsRegime(
+        liquid=margin,
+        actions={
+            **({"work": DiscreteGrid(category_class=Work)} if has_work else {}),
+            "consumption": CONSUMPTION_GRID,
+        },
+        states={"wealth": LinSpacedGrid(start=1.0, stop=100.0, n_points=80)},
+        state_transitions={
+            "wealth": next_wealth_with_work if has_work else next_wealth_dcegm
+        },
+        constraints={
+            "borrowing": post_decision_lower_bound(margin=margin, lower=lower)
+        },
+        functions={
+            **_dcegm_functions(),
+            "utility": utility_with_work if has_work else utility,
+        },
+        solver=DCEGM(
+            savings_grid=SAVINGS_GRID,
+            n_constrained_points=64,
+            envelope=ExactEnvelope(),
+        ),
+    )
+    return Model(
+        regimes={"working_life": working, "dead": dead},
+        ages=AgeGrid(start=40, inclusive_stop=60, step="4Y"),
+        edges={
+            "working_life": Transition(
+                targets={
+                    "working_life": (40, 44, 48, 52),
+                    "dead": (40, 44, 48, 52, 56),
+                },
+                law=ByAge(
+                    cases={
+                        (40, 44, 48, 52): {
+                            "working_life": StochasticTransition(func=smooth_stay_prob),
+                            "dead": StochasticTransition(func=smooth_death_prob),
+                        },
+                        56: "dead",
+                    }
+                ),
+            )
+        },
+        regime_id_class=SavingsStageRegimeId,
+        initial_nodes={40: "working_life"},
+    )
+
+
+@pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
+@pytest.mark.parametrize("has_work", [False, True])
+def test_literal_and_function_borrowing_limit_give_the_same_values(
+    *, has_work: bool
+) -> None:
+    """A borrowing limit of zero gives the same values as a number and a function.
+
+    Survival depends on wealth, so each wealth node is solved on its own and the
+    decision before reads the values between these nodes. With a function, that read
+    also ranks the value of saving the minimum, so the two forms differ by less than
+    the interpolation error of the wealth grid, which sets the tolerance.
+    """
+    literal = (
+        _limit_model(lower=0.0, has_work=has_work)
+        .solve(params={"discount_factor": 0.95}, log_level="debug")
+        .values
+    )
+    function = (
+        _limit_model(lower=borrowing_limit, has_work=has_work)
+        .solve(
+            params={
+                "discount_factor": 0.95,
+                "working_life": {"borrowing_lower": {"floor": 0.0}},
+            },
+            log_level="debug",
+        )
+        .values
+    )
+    for period in range(5):
+        np.testing.assert_allclose(
+            function[period]["working_life"],
+            literal[period]["working_life"],
+            rtol=0.0,
+            atol=1e-3,
+            err_msg=f"period={period}",
+        )

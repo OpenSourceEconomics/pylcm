@@ -530,7 +530,7 @@ _CERTIFIED_CORRIDOR_SOURCES = (
 _SOURCE_SEALS = {
     "src/_lcm/current_iid.py": "a14ebea70a718098adafcb13ddd6c5c79493561edc85645b2c77eca0c9a3f29b",
     "src/_lcm/simulation/current_iid.py": "9496bf99a7611c1ca478b906936e184a9c032a936a17676e10846a4ddb137fa2",
-    "src/_lcm/egm/asset_row.py": "f49d601446d7b0f8aeef938ad4a5d348bfb751537592c5051ffd3b1163f7125c",
+    "src/_lcm/egm/asset_row.py": "edf0568aad0a372b1d3b77c85ab092471fa4416e681b6d6ef2e504dfe2bb0479",
     "src/_lcm/egm/continuation.py": "c066beb3af7164d7cbf7c8533030a3b57d5cbab2655dca3a2f40c9b29eb8a0cf",
     "src/_lcm/egm/dcegm_query.py": "7c7748a0b7b86918baf8f86050e804b66ccb12ea9891ff4448a3f82d48195ee6",
     "src/_lcm/egm/dcegm_query_model.py": "8349c9dee2885bec27960966d51a444625c161634289d1535b5989f2ba011dea",

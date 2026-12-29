@@ -330,14 +330,20 @@ def test_asset_rows_keep_floor_direct_derivative_distinct_from_selected_saving(
     assert not bool(result.query_status[-1].coverage_missing)
 
 
+@pytest.mark.parametrize("is_jitted", [False, True])
 def test_asset_node_value_derivative_uses_the_published_liquid_row_piece(
-    *, monkeypatch: pytest.MonkeyPatch
+    *, monkeypatch: pytest.MonkeyPatch, is_jitted: bool
 ) -> None:
-    """A conditional envelope's clamp does not select a foreign liquid-row germ."""
+    """A conditional envelope's clamp does not select a foreign liquid-row germ.
+
+    The value and its derivative are the same with and without compilation, although
+    two envelope candidates tie exactly at the middle node.
+    """
     producer = _asset_feature_producer(
         monkeypatch=monkeypatch, state_grid=jnp.asarray([0.0, 3.0, 6.0])
     )
-    result = producer((jnp.asarray(1.0),))
+    solve = jax.jit(producer) if is_jitted else producer
+    result = solve((jnp.asarray(1.0),))
     assert isinstance(result, BoundedResult)
     output = result.output
     data = output[6]
@@ -365,6 +371,11 @@ def test_asset_node_value_derivative_uses_the_published_liquid_row_piece(
             fp_slopes=output[4],
         )
 
+    np.testing.assert_allclose(
+        represented_value(jnp.asarray(7.0)),
+        np.log(169.0 / 3.0),
+        rtol=10 ** (-DECIMAL_PRECISION),
+    )
     reference = jax.grad(published_value)(jnp.asarray(7.0))
     np.testing.assert_allclose(
         reference,
