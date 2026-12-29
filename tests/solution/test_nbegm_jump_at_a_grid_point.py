@@ -16,7 +16,15 @@ import pytest
 
 import lcm
 from _lcm.dtypes import canonical_float_dtype
-from lcm import AgeGrid, DiscreteGrid, LinSpacedGrid, Model, categorical
+from lcm import (
+    AgeGrid,
+    DiscreteGrid,
+    LinSpacedGrid,
+    Model,
+    NormalIIDProcess,
+    Phased,
+    categorical,
+)
 from lcm.consumption_savings_regime import (
     ConsumptionSavingsRegime,
     LiquidMargin,
@@ -26,6 +34,8 @@ from lcm.exceptions import RegimeInitializationError
 from lcm.regime import Regime
 from lcm.solvers import NBEGM, GridSearch
 from lcm.typing import (
+    Age,
+    BoolND,
     ContinuousAction,
     ContinuousState,
     DiscreteAction,
@@ -93,6 +103,12 @@ def _savings(*, resources: FloatND, consumption: ContinuousAction) -> Continuous
 
 def _next_liquid(savings: ContinuousState) -> ContinuousState:
     return savings
+
+
+def _next_liquid_with_noise(
+    *, savings: ContinuousState, next_noise: ContinuousState
+) -> ContinuousState:
+    return savings + next_noise
 
 
 def _inverse_marginal_utility(marginal_continuation: FloatND) -> FloatND:
@@ -163,7 +179,9 @@ def _budget(
     return resources
 
 
-@functools.cache
+# A model holds its compiled programs, each in memory regions of its own. Keeping all
+# models of this file exceeds a low `vm.max_map_count` and aborts the compiler.
+@functools.lru_cache(maxsize=4)
 def _model(
     *,
     budget: UserFunction,
@@ -173,7 +191,11 @@ def _model(
     probe_failure: Literal["reject", "assume_declared"] = "reject",
     highest_savings: float = 26.0,
     helpers: frozendict[str, UserFunction] = _NO_HELPERS,
-    next_liquid: UserFunction = _next_liquid,
+    next_liquid: UserFunction | Phased = _next_liquid,
+    lower: UserFunction | None = None,
+    noise: NormalIIDProcess | None = None,
+    jump_read: Literal["one_sided", "bridged"] = "one_sided",
+    rules: frozendict[str, UserFunction] = _NO_HELPERS,
 ) -> Model:
     liquid = LinSpacedGrid(start=start, stop=_STOP, n_points=_N_LIQUID)
     labels = DiscreteGrid(category_class=_Label)
@@ -185,7 +207,9 @@ def _model(
         "action": _utility_of_work,
     }
     working = ConsumptionSavingsRegime(
-        states={"liquid": liquid} | ({"kind": labels} if has_state else {}),
+        states={"liquid": liquid}
+        | ({"kind": labels} if has_state else {})
+        | ({} if noise is None else {"noise": noise}),
         actions={"consumption": LinSpacedGrid(start=0.005, stop=26.0, n_points=50)}
         | ({"work": labels} if has_action else {}),
         state_transitions={"liquid": next_liquid}
@@ -198,7 +222,10 @@ def _model(
             **helpers,
         },
         constraints={
-            "borrowing_limit": post_decision_lower_bound(margin=_MARGIN, lower=start)
+            "borrowing_limit": post_decision_lower_bound(
+                margin=_MARGIN, lower=start if lower is None else lower
+            ),
+            **rules,
         },
         liquid=_MARGIN,
         solver=NBEGM(
@@ -207,6 +234,7 @@ def _model(
             ),
             probe_schedule=probe_schedule,
             probe_failure=probe_failure,
+            jump_read=jump_read,
         ),
     )
     return Model(
@@ -229,6 +257,7 @@ def _params(
     second_size: float = -0.5,
     third_cut: float = 16.0,
     return_cut: float | None = None,
+    limit: float | None = None,
 ) -> UserParams:
     return {
         "discount_factor": _DISCOUNT,
@@ -241,7 +270,8 @@ def _params(
                 "third_cut": third_cut,
             }
         }
-        | ({} if return_cut is None else {"next_liquid": {"return_cut": return_cut}}),
+        | ({} if return_cut is None else {"next_liquid": {"return_cut": return_cut}})
+        | ({} if limit is None else {"borrowing_limit_lower": {"limit": limit}}),
     }
 
 
@@ -555,20 +585,36 @@ def _first_value(
 
 
 def _value_before_narrow_transfer(
-    *, cash: np.ndarray, breakpoints: _Breakpoints
+    *,
+    cash: np.ndarray,
+    breakpoints: _Breakpoints,
+    kinds: tuple[_Kind, ...] = _TWO_JUMPS,
+    lower: tuple[float, float] = (1.0, 1.0),
 ) -> np.ndarray:
-    """Value of a decision after which the transfer between the thresholds is paid."""
+    """Value of a decision after which the transfer between the thresholds is paid.
+
+    `lower` holds the borrowing limits of this decision and of the next one.
+    """
     cuts = np.asarray([breakpoints["cut"], breakpoints["second_cut"]])
     savings = np.concatenate(
-        [np.linspace(1.0, 26.0, 20_001), cuts, np.nextafter(cuts, -np.inf)]
+        [
+            np.linspace(lower[0], lower[0] + 25.0, 20_001),
+            cuts,
+            np.nextafter(cuts, -np.inf),
+        ]
     )
     return _first_value(
         cash=cash,
         savings=savings,
         continuation=_last_value(
             cash=_cash(
-                liquid=savings, kinds=_TWO_JUMPS, sides=_BOTH_ABOVE, **breakpoints
-            )
+                liquid=np.minimum(savings, _STOP),
+                kinds=kinds,
+                sides=("above",) * len(kinds),
+                **breakpoints,
+            ),
+            start=lower[1],
+            highest_savings=lower[1] + 25.0,
         ),
     )
 
@@ -607,6 +653,158 @@ def test_a_transfer_paid_only_between_two_grid_points_is_a_choice(
     np.testing.assert_allclose(got, expected, atol=3e-3)
 
 
+def _limit_of_one() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _limit_from_parameter_and_age(*, limit: float, age: Age) -> FloatND:
+    return limit + 0.5 * jnp.asarray(age)
+
+
+@pytest.mark.parametrize(
+    ("function", "limit", "further_axis", "kinds", "cases"),
+    [
+        pytest.param(
+            _limit_of_one,
+            None,
+            "action",
+            ("jump",),
+            (_narrow(first=9.03, second=16.0),),
+            id="constant",
+        ),
+        pytest.param(
+            _limit_from_parameter_and_age,
+            1.0,
+            "none",
+            _TWO_JUMPS,
+            (
+                _narrow(first=9.0, second=12.0),
+                _narrow(first=5.005, second=5.015),
+                _narrow(first=5.005, second=5.015, second_size=-4.0),
+            ),
+            id="parameter and age",
+        ),
+    ],
+)
+def test_a_limit_given_as_a_function_keeps_both_sides_of_each_jump(
+    *,
+    function: UserFunction,
+    limit: float | None,
+    further_axis: _FurtherAxis,
+    kinds: tuple[_Kind, ...],
+    cases: tuple[_Breakpoints, ...],
+) -> None:
+    """With a borrowing limit that is a function, savings can end next to a jump."""
+    sides: tuple[_Side, ...] = ("above",) * len(kinds)
+    model = _model(
+        budget=_budget(kinds=kinds, sides=sides),
+        further_axis=further_axis,
+        lower=function,
+    )
+    for breakpoints in cases:
+        got = _solved(model=model, params=_params(**breakpoints, limit=limit), period=0)
+        expected = _value_before_narrow_transfer(
+            cash=_cash(
+                liquid=_liquid_nodes(start=1.0),
+                kinds=kinds,
+                sides=sides,
+                **breakpoints,
+            ),
+            breakpoints=breakpoints,
+            kinds=kinds,
+            lower=(1.0, 1.0 if limit is None else 1.5),
+        )
+        np.testing.assert_allclose(got, expected, atol=3e-3)
+
+
+_NOISE = NormalIIDProcess(
+    n_points=3, gauss_hermite=True, mu=0.0, sigma=0.1, simulated_draws="nodes"
+)
+
+
+@pytest.mark.parametrize(
+    ("further_axis", "kinds", "noise", "next_liquid", "jump_read"),
+    [
+        pytest.param(
+            "action",
+            ("jump",),
+            _NOISE,
+            _next_liquid_with_noise,
+            "one_sided",
+            id="shock and action",
+        ),
+        pytest.param(
+            "none",
+            ("jump",),
+            _NOISE,
+            Phased(solve=_next_liquid, simulate=_next_liquid_with_noise),
+            "bridged",
+            id="shock in the simulation only",
+        ),
+    ],
+)
+def test_a_limit_given_as_a_function_has_the_values_of_the_same_number(
+    *,
+    further_axis: _FurtherAxis,
+    kinds: tuple[_Kind, ...],
+    noise: NormalIIDProcess | None,
+    next_liquid: UserFunction | Phased,
+    jump_read: Literal["one_sided", "bridged"],
+) -> None:
+    """The jump is at a grid point.
+
+    The two read the last value along different points, hence the tolerance.
+    """
+    cut = float(_liquid_nodes(start=1.0)[_NODE_POSITIONS["inner node"]])
+    got, expected = (
+        _solved(
+            model=_model(
+                budget=_budget(kinds=kinds, sides=("above",) * len(kinds)),
+                further_axis=further_axis,
+                lower=lower,
+                noise=noise,
+                next_liquid=next_liquid,
+                jump_read=jump_read,
+            ),
+            params=_params(cut=cut, size=4.0, second_cut=cut + 0.1),
+            period=0,
+        )
+        for lower in (_limit_of_one, None)
+    )
+    np.testing.assert_allclose(got, expected, atol=1e-3)
+
+
+def _is_high(*, work: DiscreteAction) -> BoolND:
+    return work.astype(bool)
+
+
+def _not_high(*, is_high: BoolND) -> BoolND:
+    return ~is_high
+
+
+def _work_is_low(*, work: DiscreteAction) -> BoolND:
+    return work == _Label.low
+
+
+def test_a_constraint_may_read_a_helper_that_uses_array_methods_of_an_action() -> None:
+    got, expected = (
+        _solved(
+            model=_model(
+                budget=_resources_without_jump,
+                further_axis="action",
+                helpers=helpers,
+                rules=frozendict({"work_is_low": rule}),
+            ),
+            params={"discount_factor": _DISCOUNT},
+        )
+        for helpers, rule in (
+            (frozendict({"is_high": _is_high}), _not_high),
+            (_NO_HELPERS, _work_is_low),
+        )
+    )
+    np.testing.assert_array_equal(got, expected)
+
+
 @categorical(ordered=False)
 class _PairId:
     young: ScalarInt
@@ -625,6 +823,17 @@ def _resources_declaring_the_next_jump(
     return liquid + _INCOME + 0.0 * limit
 
 
+@lcm.piecewise_affine(
+    output="resources",
+    variable="liquid",
+    breakpoints=(lcm.affine_breakpoint(threshold="limit", kind="jump"),),
+)
+def _resources_with_income(
+    *, liquid: ContinuousState, limit: float, income: float
+) -> FloatND:
+    return liquid + income + 0.0 * limit
+
+
 def _resources_without_jump(liquid: ContinuousState) -> FloatND:
     return liquid + _INCOME
 
@@ -634,7 +843,12 @@ def _resources_with_untracked_jump(*, liquid: ContinuousState, limit: float) -> 
 
 
 def _deciding_regime(
-    *, resources: UserFunction, solver: NBEGM | GridSearch, has_state: bool = False
+    *,
+    resources: UserFunction,
+    solver: NBEGM | GridSearch,
+    has_state: bool = False,
+    lower: float | UserFunction = 1.0,
+    noise: NormalIIDProcess | None = None,
 ) -> ConsumptionSavingsRegime:
     inverse: dict[str, UserFunction] = (
         {"inverse_marginal_utility": _inverse_marginal_utility}
@@ -643,9 +857,12 @@ def _deciding_regime(
     )
     return ConsumptionSavingsRegime(
         states={"liquid": LinSpacedGrid(start=1.0, stop=_STOP, n_points=_N_LIQUID)}
-        | ({"kind": DiscreteGrid(category_class=_Label)} if has_state else {}),
+        | ({"kind": DiscreteGrid(category_class=_Label)} if has_state else {})
+        | ({} if noise is None else {"noise": noise}),
         actions={"consumption": LinSpacedGrid(start=0.005, stop=26.0, n_points=5201)},
-        state_transitions={"liquid": _next_liquid}
+        state_transitions={
+            "liquid": _next_liquid if noise is None else _next_liquid_with_noise
+        }
         | ({"kind": {"young": lcm.fixed_transition("kind")}} if has_state else {}),
         functions={
             "utility": _utility_of_kind if has_state else _utility,
@@ -654,7 +871,7 @@ def _deciding_regime(
             **inverse,
         },
         constraints={
-            "borrowing_limit": post_decision_lower_bound(margin=_MARGIN, lower=1.0)
+            "borrowing_limit": post_decision_lower_bound(margin=_MARGIN, lower=lower)
         },
         liquid=_MARGIN,
         solver=solver,
@@ -717,6 +934,61 @@ def test_another_nbegm_regime_saves_into_a_narrow_transfer_of_the_next(
         cash=_liquid_nodes(start=1.0) + _INCOME, breakpoints=breakpoints
     )
     np.testing.assert_allclose(got, expected, atol=3e-3)
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("lower", [1.0, _limit_of_one])
+@pytest.mark.parametrize(
+    ("kinds", "cut", "declared", "savings", "noise"),
+    [
+        # Grid points of the next regime are at 9.075 and 9.3125.
+        pytest.param(("jump", "continuous_kink"), 9.13, 9.13, 9.19, None, id="kink"),
+        pytest.param(("jump",), 9.2, 5.0, 9.2, _NOISE, id="shock"),
+    ],
+)
+def test_savings_next_to_a_jump_get_the_value_of_the_right_side(
+    *,
+    lower: float | UserFunction,
+    kinds: tuple[_Kind, ...],
+    cut: float,
+    declared: float,
+    savings: float,
+    noise: NormalIIDProcess | None,
+) -> None:
+    """The first of two regimes can only save the amount that its limit prescribes.
+
+    By then resources of the next regime have jumped up by 8. The kink follows before
+    the next grid point. By hand, with a consumption of 0.05 in the first regime.
+    """
+    size, kink = 8.0, 9.25
+    node = 60
+    resources = savings + 0.05
+    income = resources - float(_liquid_nodes(start=1.0)[node])
+    value = _value_of_young(
+        young=_deciding_regime(
+            resources=_resources_with_income,
+            solver=NBEGM(
+                savings_grid=LinSpacedGrid(start=savings, stop=26.0, n_points=101)
+            ),
+            lower=savings,
+        ),
+        old=_deciding_regime(
+            resources=_budget(kinds=kinds, sides=("above",) * len(kinds)),
+            solver=_NBEGM,
+            lower=lower,
+            noise=noise,
+        ),
+        params={
+            "young": {"resources": {"limit": declared, "income": income}},
+            "old": _params(cut=cut, size=size, second_cut=kink)["working"],
+        },
+    )[node]
+    # The noise has mean zero and the last value is linear, so it drops out.
+    consumption = 1.0 / (_DISCOUNT * _BEQUEST_SLOPE)
+    cash = savings + _INCOME + size
+    next_value = np.log(consumption) + _DISCOUNT * _BEQUEST_SLOPE * (cash - consumption)
+    expected = np.log(0.05) + _DISCOUNT * next_value
+    np.testing.assert_allclose(value, expected, atol=3e-3)
 
 
 def test_a_jump_of_the_next_regime_declared_in_this_regime_is_a_choice() -> None:

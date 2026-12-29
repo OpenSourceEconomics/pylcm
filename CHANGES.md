@@ -35,6 +35,26 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `simulate` refused a path in `shock_paths` for a shock of `shocks=` if the agents start
   in a regime of a later stage. It now accepts the path.
 
+### `NBEGM` with a borrowing limit given as a function or a constraint with helpers
+
+- **Some values were wrong.** This concerns `NBEGM` regimes whose only state is liquid
+  wealth, whose budget declares a jump, and whose borrowing limit is a function in
+  `post_decision_lower_bound`. Values of the decisions before the last one were too low
+  near jumps, without a warning. `NBEGM` now keeps the value on both sides of each jump
+  in this case as well. Solve such models again.
+- **Values were slightly wrong if a kink lies close to a jump.** If the budget declares a
+  jump and a kink within about one grid cell of liquid wealth above it, saving exactly up
+  to the jump got the value of the next grid point. Values were too high. Models without a
+  kink next to a jump keep their values.
+- With a discrete action and no state besides liquid wealth, `solve` stopped with an
+  error about the shape of `next_liquid_grid` if the borrowing limit was a function and
+  two such decisions followed each other. It now solves the model.
+- With a shock in the law of liquid wealth, `solve` also stopped with an internal error if
+  the budget declared a jump and the borrowing limit was a function. It now solves the
+  model.
+- A constraint in an `NBEGM` regime may read other functions of the regime.
+  `solve` stopped with a `KeyError` before.
+
 ### Models with endogenous-grid solvers hold less device memory
 
 - A model with an `EGM`, `DCEGM`, `NBEGM`, `NEGM` or `NNBEGM` regime kept one array of
@@ -58,8 +78,7 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   grid point lies between the thresholds, the decision before could not see this
   interval. Its values were much too low, without a warning. `NBEGM` now also keeps the
   value on both sides of each jump. Other values of models with a declared jump can
-  change slightly. Models without one keep their values. Regimes whose borrowing limit
-  is given as a function are unchanged.
+  change slightly. Models without one keep their values.
 - The documentation of [`NBEGM`](docs/reference/solvers.md) says what to do if the value
   of the next regime jumps upward: declare the jump in the budget of the regime that
   decides.

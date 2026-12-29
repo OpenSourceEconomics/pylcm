@@ -2272,7 +2272,15 @@ def _prepare_nbegm_query_models(
                 state_names=state_names,
                 action_names=action_names,
                 functions=by_period[periods[0]],
-                jump_read=solver.jump_read,
+                # With liquid as the only state the rows hold both sides of each jump,
+                # whatever `jump_read` says.
+                publishes_jumps=solver.jump_read == "one_sided"
+                or not (
+                    state_names
+                    or _solve_reads_a_post_decision_shock(
+                        processor=processor, name=name, functions=phase.functions
+                    )
+                ),
             )
         )
         interval_ids = tuple(range(len(recipe.source_identity) + 1))
@@ -2326,7 +2334,7 @@ def _prepare_nbegm_query_models(
             row_capacity=int(
                 info.continuous_states[solver.continuous_state].to_jax().size
             )
-            + 2 * ((n_jumps if state_names else 0) + n_feasibility_boundaries),
+            + 2 * (n_jumps + n_feasibility_boundaries),
             interval_ids=interval_ids,
             interval_side_ids=(0,) * len(interval_ids),
             evaluator_targets=(
@@ -2430,6 +2438,27 @@ def _with_nbegm_nested_role_models(
     return model
 
 
+def _solve_reads_a_post_decision_shock(
+    *,
+    processor: _CanonicalRegimeBuilder,
+    name: RegimeName,
+    functions: frozendict[FunctionName, UserFunction],
+) -> bool:
+    """Whether a law of the solve, not only of the simulation, reads such a shock."""
+    transitions = processor.solve_nested_transitions[name]
+    laws = tuple(
+        cast("UserFunction", transitions[target][law_name])
+        for target in in_message_order(transitions)
+        for law_name in in_message_order(transitions[target])
+        if law_name != "next_regime"
+    )
+    reads = _names_read_by(roots=laws, functions=functions)
+    return any(
+        f"next_{shock}" in reads
+        for shock in processor.post_decision_shocks.get(name, frozendict())
+    )
+
+
 def _nbegm_query_row_state_names(
     *, info: VInterpolationInfo, liquid_name: StateName
 ) -> tuple[tuple[StateName, ...], tuple[StateName, ...]]:
@@ -2507,7 +2536,7 @@ def _nbegm_query_evaluator_targets(
     state_names: tuple[StateName, ...],
     action_names: tuple[ActionName, ...],
     functions: EconFunctionsMapping,
-    jump_read: str,
+    publishes_jumps: bool,
 ) -> tuple[
     tuple[FunctionName, ...], tuple[FunctionName, ...], tuple[FunctionName, ...], int
 ]:
@@ -2541,7 +2570,8 @@ def _nbegm_query_evaluator_targets(
             for schedule in schedules
             for schedule_breakpoint in schedule.breakpoints
         )
-        if jump_read == "one_sided"
+        + bool(case_targets)
+        if publishes_jumps
         else 0
     )
     return source_variables, case_targets, tuple(case_threshold_targets), n_jumps
