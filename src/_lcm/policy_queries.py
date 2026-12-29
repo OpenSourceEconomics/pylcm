@@ -125,6 +125,7 @@ from lcm.typing import (
     RegimeName,
     StateName,
 )
+lazy from _lcm.composition_queries import _WEIGHT_READ
 lazy from _lcm.outside_values import (
     _TableArguments,
     outside_value_program,
@@ -132,6 +133,7 @@ lazy from _lcm.outside_values import (
 )
 lazy from _lcm.query_information import (
     InformationQueryCell,
+    _has_local_information,
     has_information,
     pinned_support,
     sample_uniforms,
@@ -151,6 +153,9 @@ _ACTING = "_lcm_query_acting"
 _QUERY_ARGUMENTS = "query_arguments"
 _EVALUATED = "_lcm_query_evaluated"
 _OUTSIDE = "_lcm_query_outside"
+# Prefix of a source state's position on its grid, which a stored read of the source's
+# own problem takes among the source states.
+SOURCE_POSITION = "_lcm_query_source_position_"
 # Prefix of the program that tabulates a destination for the reader's stored reads.
 OUTSIDE_PROGRAM = "_outside:"
 # Support rows evaluated together per step, inside every lane of the cell batch.
@@ -298,6 +303,15 @@ class OutsideValueRead:
     """The destination's plan groups kept as axes, in plan order."""
     origins: tuple[str, ...]
     """For each kept group, the query whose frame enumerates the group's nodes."""
+    fixed_state: StateName | None = None
+    """The state a read of the reader's own problem fixes at a node.
+
+    Such a read keeps every other state of the cell that reads, so its table covers
+    the grid points the reader is solved on and every node of this state. None for
+    every other read.
+    """
+    own_observed: frozenset[ShockName] = frozenset()
+    """Shocks the reader observes when it prices its own problem at another node."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -973,6 +987,19 @@ class ScalarPolicyQueries:
         )
         if any(prepared[name] is not fixed for name, fixed in arguments.items()):
             arguments = prepared
+        root = self.definitions[self.root]
+        # Only the acting regime and its direct fixed-weight Raw reads see the
+        # realised draw. A destination still prices its own hidden information.
+        realised_queries = (
+            frozenset()
+            if frame is None
+            else frozenset((self.root,))
+            | frozenset(
+                root.inputs[operand]
+                for operand in root.input_order
+                if root.state_updates and operand.startswith(_WEIGHT_READ)
+            )
+        )
         answers = {}
         for name in order:
             node = self.definitions[name]
@@ -1004,7 +1031,7 @@ class ScalarPolicyQueries:
                     ),
                     projection_operands=cast("ProjectionOperands", fixed[_PROJECTION]),
                     information_arguments=arguments,
-                    realised_root=self.root if frame is not None else None,
+                    realised_queries=realised_queries,
                     root_frame=frame,
                 )
                 answer = cell(
@@ -1040,7 +1067,6 @@ class ScalarPolicyQueries:
                 projection_operands=cast("ProjectionOperands", fixed[_PROJECTION]),
             )
         answer = answers[self.root]
-        root = self.definitions[self.root]
         updates = {}
         if root.state_updates:
             fixed = arguments[self.root]
@@ -1058,9 +1084,22 @@ class ScalarPolicyQueries:
                 ),
                 projection_operands=cast("ProjectionOperands", fixed[_PROJECTION]),
             )
+            # A read below a root that realises shocks has one entry per root row, and
+            # a realised root has one row.
+            realised = frame is not None and _has_local_information(
+                node=root, period=root.read.period
+            )
             operands = {
                 **operands,
-                **{name: answers[producer] for name, producer in root.inputs.items()},
+                **{
+                    name: (
+                        *(part[0] for part in answers[producer][:3]),
+                        *answers[producer][3:],
+                    )
+                    if realised
+                    else answers[producer]
+                    for name, producer in root.inputs.items()
+                },
             }
             updates = {
                 name: helper(
@@ -1176,6 +1215,7 @@ def build_policy_query_kernel(
         reader=root_context.regime_name,
         width=chunk_size,
         row_batch=row_batch,
+        cells=state_shape,
     )
     table_order = unique_in_order(
         tuple(OUTSIDE_PROGRAM + stored[name].label for name in order if name in stored)
@@ -1285,10 +1325,12 @@ def _outside_programs(
     reader: RegimeName,
     width: int,
     row_batch: int,
+    cells: tuple[int, ...],
 ) -> frozendict[str, CoreProgram]:
     """One program per destination table the stored reads take, by program name.
 
-    Reads with the same label take one table.
+    Reads with the same label take one table. `cells` holds the reader's grid cells
+    along each state axis.
     """
     programs: dict[str, CoreProgram] = {}
     for read in reads:
@@ -1306,6 +1348,7 @@ def _outside_programs(
             reader=reader,
             width=width,
             row_batch=row_batch,
+            cells=cells,
         )
     return frozendict(programs)
 
@@ -1630,6 +1673,8 @@ class _QueryChunks:
             # The owner proves every scheduled lane is live without int32 overflow.
             if full_chunks:
                 live = jnp.ones((self.source.width,), dtype=jnp.bool_)
+            if self.outside:
+                source |= self.source.positions(states=states, start=start)
             answers: dict[tuple[str, int], PolicyAnswer] = {}
             evaluations: dict[str, EvaluatedQAndF] = {}
             for step in self.schedule:
@@ -1696,23 +1741,33 @@ class _SourceChunk:
     def __call__(
         self, *, states: frozendict[str, FloatND | IntND], start: IntND
     ) -> tuple[frozendict[str, FloatND | IntND], BoolND]:
-        # `states` is a compiled program's argument and has no order of its own.
-        extents = tuple(states[name].size for name in self.names)
-        size = math.prod(extents)
-        positions = jnp.arange(self.width, dtype=jnp.int32) + start
-        indices = (
-            jnp.unravel_index(jnp.minimum(positions, size - 1), extents)
-            if extents
-            else ()
-        )
+        positions = self.positions(states=states, start=start)
         return (
             frozendict(
                 {
-                    name: states[name][index]
-                    for name, index in zip(self.names, indices, strict=True)
+                    name: states[name][positions[SOURCE_POSITION + name]]
+                    for name in self.names
                 }
             ),
-            positions < size,
+            jnp.arange(self.width, dtype=jnp.int32) + start
+            < math.prod(states[name].size for name in self.names),
+        )
+
+    def positions(
+        self, *, states: frozendict[str, FloatND | IntND], start: IntND
+    ) -> frozendict[str, IntND]:
+        """Each source state's position on its grid, by `SOURCE_POSITION` and name."""
+        # `states` is a compiled program's argument and has no order of its own.
+        extents = tuple(states[name].size for name in self.names)
+        if not extents:
+            return frozendict({})
+        cells = jnp.arange(self.width, dtype=jnp.int32) + start
+        indices = jnp.unravel_index(jnp.minimum(cells, math.prod(extents) - 1), extents)
+        return frozendict(
+            {
+                SOURCE_POSITION + name: index
+                for name, index in zip(self.names, indices, strict=True)
+            }
         )
 
 

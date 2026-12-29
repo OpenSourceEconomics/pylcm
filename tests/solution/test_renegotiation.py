@@ -15,7 +15,15 @@ from numpy.typing import NDArray
 
 import lcm
 import tests.conftest
+from _lcm import policy_queries
+from _lcm.dtypes import canonical_float_dtype
+from _lcm.policy_queries import QueryNode
+from _lcm.regime_building.Q_and_F import EvaluatedQAndF
+from _lcm.typing import QueryArguments
 from lcm import (
+    AgeGrid,
+    AgeRange,
+    AgeSpecializedGrid,
     ByPeriod,
     CollectiveUtility,
     CompositionAction,
@@ -45,8 +53,10 @@ from lcm.exceptions import (
     ShockDeclarationError,
     UnsupportedOperationError,
 )
+from lcm.shocks import Discrete, ShockGroup
 from lcm.typing import (
     BoolND,
+    ContinuousAction,
     ContinuousState,
     DiscreteAction,
     DiscreteState,
@@ -55,7 +65,9 @@ from lcm.typing import (
     ScalarInt,
     StateName,
 )
+from tests.conftest import DECIMAL_PRECISION
 
+_LUCK_PROBS = (0.3, 0.7)
 _UNCOMPUTED = r"need the value of regime '\w+', which cannot be computed at some state"
 
 
@@ -90,8 +102,30 @@ class _Payoff:
         return jnp.asarray(self.values, dtype=float)[mu] - 3.0 * (choice - mu) ** 2
 
 
+@dataclass(frozen=True, kw_only=True)
+class _PayoffByLuck:
+    values: tuple[tuple[int, ...], tuple[int, ...]]
+
+    def __call__(
+        self, *, mu: DiscreteState, choice: DiscreteAction, luck: IntND
+    ) -> FloatND:
+        return (
+            jnp.asarray(self.values, dtype=float)[luck, mu] - 3.0 * (choice - mu) ** 2
+        )
+
+
+@categorical(ordered=False)
+class _Luck:
+    bad: ScalarInt
+    good: ScalarInt
+
+
 def _outside() -> float:
     return 0.0
+
+
+def _outside_of_one() -> float:
+    return 1.0
 
 
 def _reference_node(
@@ -129,11 +163,28 @@ def _model(
     n_periods: int = 1,
     execution_config: ExecutionConfig | None = None,
     mu_law: Callable[..., IntND] | None = None,
+    values_if_lucky: tuple[tuple[int, int], ...] | None = None,
+    luck_probs: tuple[float, float] = _LUCK_PROBS,
+    outside: Callable[[], float] = _outside,
 ) -> Model:
+    shocks = (
+        {}
+        if values_if_lucky is None
+        else {
+            "luck": ShockGroup(
+                shocks={"luck": Discrete(categories=_Luck, probs=luck_probs)}
+            )
+        }
+    )
     return Model(
+        shocks=shocks,
         regimes={
             "couple": Regime(
-                states={"mu": DiscreteGrid(category_class=_Weight)},
+                states={
+                    "mu": DiscreteGrid(category_class=_Weight)
+                    if len(values) == len(_VALUES)
+                    else DiscreteGrid(values=jnp.arange(len(values)))
+                },
                 actions={"choice": DiscreteGrid(category_class=_Weight)},
                 state_transitions={
                     "mu": fixed_transition("mu") if mu_law is None else mu_law
@@ -146,11 +197,19 @@ def _model(
                             member: _Payoff(
                                 values=tuple(pair[index] for pair in values)
                             )
+                            if values_if_lucky is None
+                            else _PayoffByLuck(
+                                values=(
+                                    tuple(pair[index] for pair in values),
+                                    tuple(pair[index] for pair in values_if_lucky),
+                                )
+                            )
                             for index, member in enumerate(("f", "m"))
                         },
                         tie_order=("f", "m"),
                     )
                 },
+                shocks=tuple(shocks),
                 composition_action=CompositionAction(
                     rule=PCOnWeight(state="mu", tie=tie, increasing_favours="f"),
                     destinations={
@@ -159,8 +218,8 @@ def _model(
                     },
                 ),
             ),
-            "single_f": Regime(functions={"utility": _outside}),
-            "single_m": Regime(functions={"utility": _outside}),
+            "single_f": Regime(functions={"utility": outside}),
+            "single_m": Regime(functions={"utility": outside}),
             **(
                 {
                     "done": Regime(
@@ -250,6 +309,402 @@ def test_renegotiation_carries_selected_state_and_its_action_to_the_next_period(
         frame.loc[frame["regime_name"] == "couple", ["mu", "choice"]],
         np.tile(np.asarray([[2, 2], [2, 2], [2, 2], [3, 3]]), (2, 1)),
     )
+
+
+_HORIZON = 3
+_BETA = 0.95
+_RETURN = 1.03
+_CONSUMPTION = LinSpacedGrid(start=0.05, stop=0.95, n_points=5)
+_HOURS = LinSpacedGrid(start=0.05, stop=0.95, n_points=6)
+# What each member gets on top of the value as a single, by the kind of the couple.
+_ALIMONY = ((-4.0, -4.0), (0.6, -1.2), (-1.2, 0.6), (1.5, 0.3), (3.0, -4.0))
+
+
+@categorical(ordered=False)
+class _Couples:
+    couple: ScalarInt
+    single_f: ScalarInt
+    single_m: ScalarInt
+    couple_end: ScalarInt
+    single_end: ScalarInt
+
+
+def _wealth_at(age: float) -> LinSpacedGrid:
+    return LinSpacedGrid(
+        start=1.0 + 0.1 * age, stop=20.0 + age, n_points=4, off_grid="extrapolate"
+    )
+
+
+def _wife(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    hours: ContinuousAction,
+    luck: IntND,
+) -> FloatND:
+    return jnp.log(consumption * hours * wealth) + 0.4 * luck * consumption
+
+
+def _husband(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    hours: ContinuousAction,
+    luck: IntND,
+) -> FloatND:
+    return jnp.log(consumption * (1 - hours) * wealth) - 0.4 * luck * consumption
+
+
+def _her_weight(*, mu: DiscreteState) -> FloatND:
+    return mu
+
+
+def _his_weight(*, mu: DiscreteState) -> FloatND:
+    return 1 - mu
+
+
+def _couple_savings(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> FloatND:
+    return _RETURN * (1 - consumption) * wealth + 2.0
+
+
+def _single_savings(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> FloatND:
+    return _RETURN * (1 - consumption) * wealth + 1.0
+
+
+def _single_utility(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> FloatND:
+    return jnp.log(consumption * wealth)
+
+
+def _last_utility(*, wealth: ContinuousState) -> FloatND:
+    return jnp.log(wealth)
+
+
+def _last_couple_utility(*, wealth: ContinuousState, mu: DiscreteState) -> FloatND:
+    return jnp.log(wealth / 2) + 0 * mu
+
+
+def _her_share(*, wealth: ContinuousState) -> FloatND:
+    return 0.62 * wealth
+
+
+def _his_share(*, wealth: ContinuousState) -> FloatND:
+    return 0.38 * wealth
+
+
+def _her_alimony(*, kind: DiscreteState) -> FloatND:
+    return jnp.asarray([row[0] for row in _ALIMONY], dtype=float)[kind]
+
+
+def _his_alimony(*, kind: DiscreteState) -> FloatND:
+    return jnp.asarray([row[1] for row in _ALIMONY], dtype=float)[kind]
+
+
+def _weight_nodes(*, n_weights: int) -> NDArray[np.float64]:
+    return np.linspace(0.1, 0.85, n_weights)
+
+
+def _couple_that_saves(
+    *,
+    n_weights: int,
+    by_age: bool = False,
+    execution_config: ExecutionConfig | None = None,
+) -> Model:
+    """A couple with wealth, a fixed kind and a shock moves a weight or separates."""
+    wealth = AgeSpecializedGrid(build=_wealth_at) if by_age else _wealth_at(0)
+    weight = DiscreteGrid(values=jnp.asarray(_weight_nodes(n_weights=n_weights)))
+    single = Regime(
+        states={"wealth": wealth},
+        state_transitions={"wealth": _single_savings},
+        actions={"consumption": _CONSUMPTION},
+        functions={"utility": _single_utility},
+    )
+    last = _HORIZON - 1
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=last, step="Y"),
+        regimes={
+            "couple": Regime(
+                states={
+                    "wealth": wealth,
+                    "mu": weight,
+                    "kind": DiscreteGrid(values=jnp.arange(len(_ALIMONY))),
+                },
+                state_transitions={
+                    "wealth": _couple_savings,
+                    "mu": fixed_transition("mu"),
+                    "kind": fixed_transition("kind"),
+                },
+                actions={"consumption": _CONSUMPTION, "hours": _HOURS},
+                functions={
+                    "utility": CollectiveUtility(
+                        utilities={"f": _wife, "m": _husband},
+                        tie_order=("f", "m"),
+                        objective=ParetoObjective(
+                            weights={"f": _her_weight, "m": _his_weight}
+                        ),
+                    )
+                },
+                shocks=("luck",),
+                composition_action=CompositionAction(
+                    rule=PCOnWeight(state="mu", increasing_favours="f"),
+                    destinations={
+                        "f": Destination(
+                            regime="single_f",
+                            projection={"wealth": _her_share},
+                            utility_adjustment=_her_alimony,
+                        ),
+                        "m": Destination(
+                            regime="single_m",
+                            projection={"wealth": _his_share},
+                            utility_adjustment=_his_alimony,
+                        ),
+                    },
+                ),
+            ),
+            "single_f": single,
+            "single_m": single,
+            "couple_end": Regime(
+                states={"wealth": wealth, "mu": weight},
+                functions={
+                    "utility": CollectiveUtility(
+                        utilities={
+                            "f": _last_couple_utility,
+                            "m": _last_couple_utility,
+                        },
+                        tie_order=("f", "m"),
+                    )
+                },
+            ),
+            "single_end": Regime(
+                states={"wealth": wealth}, functions={"utility": _last_utility}
+            ),
+        },
+        shocks={
+            "luck": ShockGroup(
+                shocks={"luck": Discrete(categories=_Luck, probs=_LUCK_PROBS)}
+            )
+        },
+        edges={
+            source: {
+                source: AgeRange(exclusive_stop=last - 1),
+                end: AgeRange(start=last - 1, exclusive_stop=last),
+            }
+            for source, end in (
+                ("couple", "couple_end"),
+                ("single_f", "single_end"),
+                ("single_m", "single_end"),
+            )
+        },
+        initial_nodes=InitialNodes(by_age={0: ("couple", "single_f", "single_m")}),
+        regime_id_class=_Couples,
+        fixed_params={"discount_factor": _BETA},
+        execution_config=execution_config or ExecutionConfig(device_memory_bytes=None),
+    )
+
+
+def _read_line(
+    *, at: NDArray[np.float64], nodes: NDArray[np.float64], values: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Interpolate, and extrapolate, `values` along their first axis."""
+    low = np.clip(np.searchsorted(nodes, at, side="right") - 1, 0, nodes.size - 2)
+    share = (at - nodes[low]) / (nodes[low + 1] - nodes[low])
+    share = share.reshape(share.shape + (1,) * (values.ndim - 1))
+    return values[low] * (1 - share) + values[low + 1] * share
+
+
+def _walk(
+    *, stay: NDArray[np.float64], outside: NDArray[np.float64], start: int
+) -> tuple[int | None, str]:
+    """The node a couple stays at from `start` (None if it separates), and why."""
+    accepts = stay >= outside
+    if accepts[start].all():
+        return start, "stays"
+    if not accepts[start].any():
+        return None, "both leave"
+    step = -1 if accepts[start, 0] else 1
+    refuser = 1 if accepts[start, 0] else 0
+    node = start + step
+    while 0 <= node < len(stay):
+        if accepts[node].all():
+            return node, "up" if step == 1 else "down"
+        if not accepts[node, 1 - refuser]:
+            return None, "veto"
+        node += step
+    return None, "edge"
+
+
+def _single_by_hand(
+    *,
+    at: NDArray[np.float64],
+    following: NDArray[np.float64],
+    last: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """A single's value at the wealth levels `at`, from its next value `last`."""
+    share = np.linspace(0.05, 0.95, _CONSUMPTION.n_points)
+    saved = _RETURN * (1 - share) * at[:, None] + 1
+    ahead = _read_line(at=saved, nodes=following, values=last)
+    return np.max(np.log(share * at[:, None]) + _BETA * ahead, axis=1)
+
+
+def _couple_by_hand(
+    *, n_weights: int, by_age: bool
+) -> tuple[tuple[NDArray[np.float64], ...], frozenset[str]]:
+    """Values by period in the order weight, kind, wealth, member, in NumPy.
+
+    Also returns every reason for which a couple stays, moves or separates.
+    """
+    weights = _weight_nodes(n_weights=n_weights)
+    share = np.linspace(0.05, 0.95, _CONSUMPTION.n_points)
+    hours = np.linspace(0.05, 0.95, _HOURS.n_points)
+    grids = [
+        np.linspace(1 + 0.1 * age, 20 + age, 4) if by_age else np.linspace(1, 20, 4)
+        for age in range(_HORIZON)
+    ]
+    single = np.log(grids[-1])
+    couple = np.broadcast_to(
+        np.log(grids[-1] / 2)[:, None, None, None],
+        (4, n_weights, len(_ALIMONY), 2),
+    )
+    reasons = set()
+    solved = []
+    for period in reversed(range(_HORIZON - 1)):
+        wealth, following = grids[period], grids[period + 1]
+
+        outside = (
+            np.stack(
+                [
+                    _single_by_hand(at=part * wealth, following=following, last=single)
+                    for part in (0.62, 0.38)
+                ],
+                axis=-1,
+            )[:, None]
+            + np.asarray(_ALIMONY)[None]
+        )
+        saved = _RETURN * (1 - share) * wealth[:, None] + 2
+        ahead = _BETA * _read_line(at=saved, nodes=following, values=couple)
+        value = np.zeros((4, n_weights, len(_ALIMONY), 2))
+        for luck, prob in enumerate(_LUCK_PROBS):
+            level = np.log(share * wealth[:, None])
+            tilt = 0.4 * luck * share
+            flow = np.stack(
+                [
+                    (level + tilt)[..., None] + np.log(hours),
+                    (level - tilt)[..., None] + np.log(1 - hours),
+                ],
+                axis=-1,
+            )
+            for i, j, k in np.ndindex(value.shape[:3]):
+                stay = np.empty((n_weights, 2))
+                for node, weight in enumerate(weights):
+                    payoff = (flow[i] + ahead[i, :, None, node, k]).reshape(-1, 2)
+                    best = np.argmax(payoff @ np.asarray([weight, 1 - weight]))
+                    stay[node] = payoff[best]
+                node, reason = _walk(stay=stay, outside=outside[i, k], start=j)
+                reasons.add(reason)
+                value[i, j, k] += prob * (outside[i, k] if node is None else stay[node])
+        single = _single_by_hand(at=wealth, following=following, last=single)
+        couple = value
+        solved.insert(0, value.transpose(1, 2, 0, 3))
+    return tuple(solved), frozenset(reasons)
+
+
+@pytest.mark.parametrize(("n_weights", "by_age"), [(6, False), (7, True)])
+def test_a_couple_that_saves_has_the_values_of_a_backward_recursion(
+    *, n_weights: int, by_age: bool
+) -> None:
+    """The weight moves up, moves down or not at all, or the couple separates.
+
+    It separates because both refuse, at a veto, and at the end of the grid. The
+    couple has another continuous and another discrete state and observes a shock of
+    its own; its wealth grid can depend on age.
+    """
+    expected, reasons = _couple_by_hand(n_weights=n_weights, by_age=by_age)
+    assert reasons == {"stays", "up", "down", "both leave", "veto", "edge"}
+    model = _couple_that_saves(n_weights=n_weights, by_age=by_age)
+    solution = model.solve(params={}, log_level="off")
+    for period, value in enumerate(expected):
+        np.testing.assert_array_almost_equal(
+            solution.values[period]["couple"], value, decimal=DECIMAL_PRECISION
+        )
+
+
+def test_a_simulated_couple_moves_its_weight_given_the_shock_it_observes() -> None:
+    """Each household walks the payoffs of its own shock."""
+    by_luck = (_VALUES, _VALUES[::-1])
+    model = _model(values=by_luck[0], values_if_lucky=by_luck[1])
+    start = np.repeat(np.arange(4), 8)
+    result = model.simulate(
+        params={},
+        initial_conditions={
+            "period": jnp.zeros(start.size, dtype=jnp.int32),
+            "regime_id": jnp.full(
+                start.size, model.regime_names_to_ids["couple"], dtype=jnp.int32
+            ),
+            "own_member": jnp.full(
+                start.size, model.member_names_to_ids["f"], dtype=jnp.int32
+            ),
+            "mu": jnp.asarray(start, dtype=jnp.int32),
+        },
+        seed=834,
+        log_level="off",
+    )
+    frame = result.to_dataframe(use_categorical_codes=True).sort_values("agent_id")
+    luck = frame["luck"].to_numpy(dtype=int)
+    assert set(luck) == {0, 1}
+    want = [
+        _reference_node(values=by_luck[shock], incumbent=node)
+        for shock, node in zip(luck, start.tolist(), strict=True)
+    ]
+    together = (frame["regime_name"] == "couple").to_numpy()
+    assert together.tolist() == [node is not None for node in want]
+    assert frame["mu"][together].tolist() == [node for node in want if node is not None]
+    assert frame["choice"][together].tolist() == frame["mu"][together].tolist()
+
+
+def test_an_indifferent_couple_stays_together_given_the_shock_it_observes() -> None:
+    """The member compares the value given the shock, whatever the probabilities sum to.
+
+    The wife gets 1 in the couple and 1 alone. The probabilities add up to slightly
+    less than one, within the rounding that `Discrete` accepts.
+    """
+    values = ((1, 2),) * 4
+    slightly_less = 0.5 - 4 * float(jnp.finfo(canonical_float_dtype()).eps)
+    solution = _model(
+        values=values,
+        values_if_lucky=values,
+        luck_probs=(0.5, slightly_less),
+        outside=_outside_of_one,
+    ).solve(params={}, log_level="off")
+    np.testing.assert_array_almost_equal(
+        solution.values[0]["couple"], np.asarray(values), decimal=DECIMAL_PRECISION
+    )
+
+
+def test_a_solve_evaluates_the_couple_as_often_with_eight_weights_as_with_four(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The programs of a solve hold the couple's problem once for all weights."""
+    evaluate = policy_queries._evaluate_query_action
+    evaluated = []
+
+    def counted(
+        *, node: QueryNode, period: int, arguments: QueryArguments
+    ) -> EvaluatedQAndF:
+        evaluated.append(node.read.target)
+        return evaluate(node=node, period=period, arguments=arguments)
+
+    monkeypatch.setattr(policy_queries, "_evaluate_query_action", counted)
+    counts = []
+    for values in (_VALUES, _VALUES * 2):
+        evaluated.clear()
+        _model(values=values).solve(params={}, log_level="off")
+        counts.append(evaluated.count("couple"))
+    assert counts[0] == counts[1] > 0
 
 
 @pytest.mark.parametrize("state", ["missing", "choice"])

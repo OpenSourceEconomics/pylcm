@@ -37,6 +37,7 @@ from _lcm.execution.core_program import (
     CoreExecutionRequirements,
     CoreProgram,
     InternalOutputSpec,
+    solve_context,
 )
 from _lcm.execution.output_layout import StateAxesLeading
 from _lcm.grids import Grid
@@ -46,6 +47,7 @@ from _lcm.policy_queries import (
     _PROJECTION,
     _QUERY_ARGUMENTS,
     OUTSIDE_PROGRAM,
+    SOURCE_POSITION,
     OutsideTable,
     OutsideValueRead,
     PolicyAnswer,
@@ -187,6 +189,37 @@ def align_outside_read(
     )
 
 
+def own_value_read(
+    *, node: QueryNode, reader: str, fixed_state: StateName
+) -> OutsideValueRead:
+    """Declare the stored read of the reader's own problem at a node of one state.
+
+    The read keeps every other state of the cell that reads, so it lands on the grid
+    the reader is solved on, whatever that grid is. The reader observes every shock
+    its own problem reads, so each shock group of the problem is an axis of the table
+    whose node the reader's frame names.
+
+    Args:
+        node: The read; a Raw read of the reader's own problem.
+        reader: The query key of the reader.
+        fixed_state: The state the read fixes.
+
+    Returns:
+        The stored read. Its label starts with an empty regime name, so it is
+        distinct from every read of another problem.
+
+    """
+    plan = node.context.current_iid_plans.get(node.read.period)
+    groups = () if plan is None else tuple(group for group, _, _ in plan.bindings)
+    return OutsideValueRead(
+        label=":".join(("", node.read.target, *groups)),
+        groups=groups,
+        origins=(reader,) * len(groups),
+        fixed_state=fixed_state,
+        own_observed=node.read.price_information,
+    )
+
+
 def outside_value_program(
     *,
     read: OutsideValueRead,
@@ -195,6 +228,7 @@ def outside_value_program(
     reader: RegimeName,
     width: int,
     row_batch: int,
+    cells: tuple[int, ...] = (),
 ) -> CoreProgram:
     """Declare the program that tabulates an aligned read's destination problem.
 
@@ -206,6 +240,8 @@ def outside_value_program(
         reader: The regime whose period kernel runs the program.
         width: The grid cells evaluated together per step.
         row_batch: The support rows evaluated together in each of those cells.
+        cells: The reader's grid cells along each of its state axes. Only a read of
+            the reader's own problem uses them.
 
     Returns:
         A planned program returning the values, the support and the reached-landing
@@ -229,8 +265,20 @@ def outside_value_program(
     kept = tuple(groups.index(group) for group in read.groups)
     base, value_reads = _node_inputs(node=node, period=node.read.period)
     name = OUTSIDE_PROGRAM + read.label
+    space = node.context.state_action_space
     table = OutsideValueTable(
-        key=key, definitions=definitions, kept=kept, width=width, row_batch=row_batch
+        key=key,
+        definitions=definitions,
+        kept=kept,
+        own_observed=read.own_observed,
+        width=width,
+        row_batch=row_batch,
+        cells=tuple(
+            space.states[state].size
+            if read.fixed_state in (None, state)
+            else cells[axis]
+            for axis, state in enumerate(space.state_names)
+        ),
     )
     values, support = table.shapes()
     dtype = jnp.asarray(0.0).dtype
@@ -238,7 +286,9 @@ def outside_value_program(
         name=name,
         function=table,
         argument_builder=_TableArguments(
-            key=key, builder=_QueryArguments(node=node, base=base)
+            key=key,
+            builder=_QueryArguments(node=node, base=base),
+            fixed_state=read.fixed_state,
         ),
         requirements=CoreExecutionRequirements(
             value_reads=query_value_reads(
@@ -280,6 +330,9 @@ def read_outside_value(
     states to be grid points, so the nearest point is the cell; it absorbs only
     the rounding between the build's eager evaluation and the compiled one.
 
+    A read of the reader's own problem keeps the position of the cell that reads
+    along every state but the one it fixes.
+
     Args:
         node: The aligned outside read.
         table: The destination's tabulated values and support.
@@ -304,6 +357,8 @@ def read_outside_value(
     cell = (
         *(
             jnp.argmin(jnp.abs(jnp.asarray(space.states[state]) - mapped[state]))
+            if read.fixed_state in (None, state)
+            else cast("IntND", available[SOURCE_POSITION + state])
             for state in space.state_names
         ),
         *(
@@ -355,6 +410,10 @@ class OutsideValueTable:
     """Grid cells evaluated together per step."""
     row_batch: int
     """Support rows evaluated together in each of those cells."""
+    cells: tuple[int, ...]
+    """Grid cells along each state axis, in grid order."""
+    own_observed: frozenset[ShockName] = frozenset()
+    """The reader's observations for its own problem. Empty for other tables."""
 
     def shapes(self) -> tuple[tuple[int, ...], tuple[int, ...]]:
         """The shapes of the values and of the support.
@@ -365,10 +424,7 @@ class OutsideValueTable:
         node = self.definitions[self.key]
         plan = node.context.current_iid_plans.get(node.read.period)
         axes = (
-            *(
-                node.context.state_action_space.states[name].size
-                for name in node.context.state_action_space.state_names
-            ),
+            *self.cells,
             *(
                 int(cast("CurrentIIDPlan", plan).bindings[column][2].weights.size)
                 for column in self.kept
@@ -425,6 +481,7 @@ class OutsideValueTable:
                     information_arguments=frozendict({}),
                     row_batch=self.row_batch,
                     kept=self.kept,
+                    own_observed=self.own_observed,
                 )(live=live, source=point, dependencies=frozendict({}))
                 if information
                 else _query_cell(
@@ -879,13 +936,25 @@ class _TableArguments:
 
     key: str
     builder: _QueryArguments
+    fixed_state: StateName | None = None
+    """The state the reads of the reader's own problem fix; None for another
+    problem. That problem's table covers the grid points the reader is solved on."""
 
     def __call__(
         self, context: CoreBuildContext
     ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
+        states = self.builder.node.context.state_action_space.states
+        if self.fixed_state is not None:
+            # A solve of one node of the fixed state still reads every node.
+            states = frozendict(
+                {
+                    **solve_context(context).state_action_space.states,
+                    self.fixed_state: states[self.fixed_state],
+                }
+            )
         return frozendict(
             {
-                "states": self.builder.node.context.state_action_space.states,
+                "states": states,
                 _QUERY_ARGUMENTS: cast(
                     "PytreeValue", frozendict({self.key: self.builder(context)})
                 ),
