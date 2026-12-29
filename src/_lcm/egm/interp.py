@@ -234,11 +234,10 @@ def interp_left_record_on_prepared_grid(
 ) -> FloatND:
     """Linear read that publishes the *left* record at a duplicated abscissa.
 
-    The payload companion of the left germ: when a tie is owned on the left
-    neighborhood, the winner's published marginal must be the record that
-    justified ownership — at a duplicated kink abscissa (left and right
-    records of an envelope kink) that is the *left* duplicate's value, where
-    the ordinary read (`side="right"`) publishes the right one. Away from
+    At a duplicated kink abscissa (left and right records of an envelope
+    kink) this is the *left* duplicate's value, where the ordinary read
+    (`side="right"`) publishes the right one. The stacked outer read publishes
+    it for a winner whose support ends at the query. Away from
     duplicated abscissae the two reads coincide: an exactly-on-node query
     reads the node's value either way, and off-node queries locate the same
     bracket. Boundary and degenerate rules are those of
@@ -368,9 +367,7 @@ def _hermite_query_derivative(
 ) -> FloatND:
     """Published query derivative of the Hermite value read.
 
-    The economics object the parent Euler inversion consumes — the second of
-    the two derivative objects sharing `_hermite_bracket_derivatives` (the
-    first is the right germ, the tie selector). Convention:
+    The economics object the parent Euler inversion consumes. Convention:
 
     - strictly below the first node: the first bracket's secant — the slope
       of the value read's linear extension there (zero where the bracket is
@@ -383,9 +380,7 @@ def _hermite_query_derivative(
       search is right-continuous),
     - exactly on the *last* valid node: the node's own limited slope — NOT
       zero. Publishing zero at the top wealth node would feed `u'(c) = 0`
-      into a parent Euler inversion at a reachable grid alignment; the germ's
-      clamp semantics (`0` at and above the node) apply to tie *selection*
-      only,
+      into a parent Euler inversion at a reachable grid alignment,
     - a zero-width located bracket (an end duplicate): zero — no slope is
       defined on it,
     - singleton row: zero (constant clamp); empty row: NaN carried as
@@ -395,14 +390,13 @@ def _hermite_query_derivative(
     - a NaN query: NaN on every row shape — the value read re-pins a NaN query
       fail-loud, and the tangent carries the same poison.
     """
-    first, _, _, endpoint_finite, zero_width, secant = _hermite_bracket_derivatives(
+    first, endpoint_finite, zero_width, secant = _hermite_bracket_derivative(
         x_query=x_query,
         search_grid=search_grid,
         valid_length=valid_length,
         xp=xp,
         fp=fp,
         fp_slopes=fp_slopes,
-        side="right",
     )
     first_node = search_grid[0]
     last_node = search_grid[jnp.maximum(valid_length - 1, 0)]
@@ -533,7 +527,7 @@ def _linear_query_derivative(
     lower = upper - 1
     # Sanitize the gathered endpoints on a degenerate row (one or zero valid
     # nodes) to finite dummies before any arithmetic, mirroring
-    # `_hermite_bracket_derivatives`. The primal is overridden below by the
+    # `_hermite_bracket_derivative`. The primal is overridden below by the
     # `valid_length` guards, but without this the NaN pad in the un-taken
     # `where` branch poisons the mixed second derivative (query then abscissa)
     # that asset-row mode takes on a singleton row.
@@ -701,7 +695,7 @@ def interp_on_indexed_rows(
     return jnp.where(jnp.isnan(x_query), jnp.nan, result), valid_length
 
 
-def _hermite_bracket_derivatives(
+def _hermite_bracket_derivative(
     *,
     x_query: FloatND,
     search_grid: Float1D,
@@ -709,36 +703,26 @@ def _hermite_bracket_derivatives(
     xp: Float1D,
     fp: Float1D,
     fp_slopes: Float1D,
-    side: Literal["left", "right"],
-) -> tuple[FloatND, FloatND, FloatND, BoolND, BoolND, FloatND]:
-    """Derivatives of the located bracket's limited-Hermite piece.
+) -> tuple[FloatND, BoolND, BoolND, FloatND]:
+    """Derivative of the located bracket's limited-Hermite piece.
 
-    The single bracket/limiter implementation behind every derivative object —
-    the right and left germs (tie selection) and the published query
-    derivative (the value read's custom JVP): the same clip and the same
-    limiter as `_hermite_correction`, so these are the derivatives of exactly
-    the polynomial the value read evaluates. `side` selects which bracket an
-    exactly-on-node query lands in:
-
-    - `"right"` — the node's right bracket (the value read's own convention),
-      evaluated at the bracket's left edge,
-    - `"left"` — the node's left bracket, evaluated at the bracket's right
-      edge; strictly interior queries locate the same bracket either way.
+    The same clip and the same limiter as `_hermite_correction`, so this is
+    the derivative of exactly the polynomial the value read evaluates. A query
+    exactly on a node lands in the node's right bracket, as the value read does.
 
     In the bracket's local coordinate `t` the read is
     `p(t) = f_l + Δf t + c_l t + (c_u - 2 c_l) t² + (c_l - c_u) t³`.
 
     Returns:
-        Tuple of the first, second, and third derivatives of the located
-        piece (the secant and zeros where the Hermite correction is
-        inapplicable — the linear fallback), the bracket's
-        endpoint-finiteness flag, the zero-width-bracket flag, and the
+        Tuple of the derivative of the located piece (the secant where the
+        Hermite correction is inapplicable — the linear fallback), the
+        bracket's endpoint-finiteness flag, the zero-width-bracket flag, and the
         bracket's secant (the slope of the value read's below-support linear
         extension; zero where the value difference is non-finite).
 
     """
     upper = jnp.clip(
-        jnp.searchsorted(search_grid, x_query, side=side),
+        jnp.searchsorted(search_grid, x_query, side="right"),
         1,
         jnp.maximum(valid_length - 1, 1),
     ).astype(jnp.int32)
@@ -776,11 +760,6 @@ def _hermite_bracket_derivatives(
         * ((1.0 - relative_position) * coeff_lower + relative_position * coeff_upper)
         + relative_position * (1.0 - relative_position) * (coeff_upper - coeff_lower)
     ) / safe_width
-    hermite_second = (
-        2.0 * (coeff_upper - 2.0 * coeff_lower)
-        + 6.0 * (coeff_lower - coeff_upper) * relative_position
-    ) / safe_width**2
-    hermite_third = 6.0 * (coeff_lower - coeff_upper) / safe_width**3
     applicable = (
         (bracket_width > 0.0)
         & jnp.isfinite(fp_lower)
@@ -789,10 +768,8 @@ def _hermite_bracket_derivatives(
         & jnp.isfinite(slope_upper)
     )
     first = jnp.where(applicable, hermite_first, secant)
-    second = jnp.where(applicable, hermite_second, 0.0)
-    third = jnp.where(applicable, hermite_third, 0.0)
     endpoint_finite = jnp.isfinite(fp_lower) & jnp.isfinite(fp_upper)
-    return first, second, third, endpoint_finite, bracket_width == 0.0, secant
+    return first, endpoint_finite, bracket_width == 0.0, secant
 
 
 def _interp_between_nodes(
@@ -925,11 +902,7 @@ def interp_and_derivative_on_prepared_grid(
       own limited slope, the economic marginal a parent Euler inversion
       consumes there. The clamped interpolant is constant only STRICTLY
       above the last node, where the derivative is zero: the zero is a
-      grid-truncation artifact and must not leak onto the node itself. (A
-      right-germ ranking of the clamped interpolant reads zero AT the node —
-      a deliberate two-object split: the germ describes the published
-      interpolant's right behavior for tie selection, this channel publishes
-      the economics.);
+      grid-truncation artifact and must not leak onto the node itself;
     - at a duplicated jump abscissa the right piece applies, matching the
       value read's one-sided convention;
     - below support the derivative is the first bracket's secant (the slope

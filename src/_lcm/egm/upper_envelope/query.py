@@ -43,15 +43,12 @@ from _lcm.egm.upper_envelope._exact_affine.ffi import (
     exact_query_winner_batched,
 )
 from _lcm.egm.upper_envelope.certified_sign import (
-    affine_numerator,
     backend_flushes_subnormals,
     is_subnormal,
 )
 from _lcm.egm.upper_envelope.double_double import (
-    DoubleDouble,
     dd_from_difference,
     dd_quotient,
-    scale_by_power_of_two,
 )
 from lcm.typing import BoolND, Float1D, FloatND, IntND
 
@@ -69,9 +66,8 @@ def _along_link(
     query: FloatND,
     left_grid: FloatND,
     right_grid: FloatND,
-    arithmetic: ComparisonArithmetic = "certified",
 ) -> FloatND:
-    """Read a channel along a link at `query`.
+    """Read a channel along a link at `query` in the working precision.
 
     Whether the query *is* an endpoint is decided against the stored abscissae. A
     normalized coordinate cannot answer that: `(query - left_grid) / width` is a
@@ -79,103 +75,30 @@ def _along_link(
     link, and a read that trusted it would publish the wrong endpoint's value and
     policy for a point that is not an endpoint at all.
 
-    Strictly inside, the channel is `v0*(x1 - x) + v1*(x - x0)` over the width,
-    evaluated in the double-double arithmetic of `double_double`. Working at
-    roughly twice the format's precision is what a link whose endpoint values
-    nearly cancel requires: there
-    the value at the query is smaller than either endpoint by many orders of
-    magnitude, so rounding the slope first spends the whole result's significance
-    on the cancellation, and what survives is not enough to report, let alone to
-    decide on.
+    Strictly inside, the channel is `v0*(x1 - x) + v1*(x - x0)` over the width.
+    The certified mode does not come here; it reads through `exact_affine_read`.
     """
-    if arithmetic == "ordinary":
-        at_endpoint, endpoint, left_grid, divisor_grid = _link_geometry(
-            query=query,
-            left_grid=left_grid,
-            right_grid=right_grid,
-            left=left,
-            right=right,
-        )
-        inside = ((divisor_grid - query) * left + (query - left_grid) * right) / (
-            divisor_grid - left_grid
-        )
-        # On a node the primal is the stored endpoint, but the read is still a
-        # point of the link's line: its derivative carries the line's slope times
-        # the node's motion relative to the query, as the certified reader's JVP
-        # does. `stop_gradient(inside) - inside` is a primal +0.0 whose tangent is
-        # minus the line's, so subtracting it keeps every endpoint bit (-0.0
-        # included) and swaps in the line's tangent. A zero-width self-bracket has
-        # no line and keeps its endpoint's tangent.
-        on_line = (right_grid != left_grid) & jnp.isfinite(inside)
-        zero = jnp.where(on_line, jax.lax.stop_gradient(inside) - inside, 0.0)
-        on_node = jnp.where(on_line, jax.lax.stop_gradient(endpoint), endpoint) - zero
-        return jnp.where(at_endpoint, on_node, inside)
-    numerator, divisor, endpoint, at_endpoint = _link_terms(
-        left=left,
-        right=right,
+    at_endpoint, endpoint, left_grid, divisor_grid = _link_geometry(
         query=query,
         left_grid=left_grid,
         right_grid=right_grid,
+        left=left,
+        right=right,
     )
-    high, low = dd_quotient(numerator, divisor)
-    return jnp.where(at_endpoint, endpoint, high + low)
-
-
-def _on_the_links_own_scale(
-    *, left_grid: FloatND, divisor_grid: FloatND, query: FloatND
-) -> tuple[FloatND, FloatND, FloatND]:
-    """Return the link's three abscissae scaled to where its differences are readable.
-
-    A link read is a ratio of quantities built from the differences between these
-    three, and it is homogeneous of degree one in them: scaling all three by one
-    power of two multiplies numerator and divisor alike and leaves the ratio
-    identical. Scaling by a power of two is itself exact, so nothing is traded
-    for it.
-
-    What it buys is an arithmetic that can represent what it is handed. A link at
-    the bottom of the normal range has differences among the subnormals, where a
-    product rounds to a whole ULP — the endpoint values it was carrying are gone,
-    and the ratio reads one for a link of any value. Measuring the link on its own
-    scale first puts those differences back among ordinary numbers.
-
-    The scale is anchored on the *smallest* of the three, not the largest. What
-    ruins a read is a difference falling under the smallest normal, and it is the
-    smallest abscissa that a difference sits closest to; normalizing the largest
-    instead would push the small end down and manufacture the same loss on a link
-    whose endpoints span a wide range. The anchor is then backed off far enough to
-    keep the largest of the three finite, since a link spanning the whole range
-    cannot have both.
-    """
-    terms = (left_grid, divisor_grid, query)
-    _mantissa, largest = jnp.frexp(
-        jnp.maximum(
-            jnp.maximum(jnp.abs(terms[0]), jnp.abs(terms[1])), jnp.abs(terms[2])
-        )
+    inside = ((divisor_grid - query) * left + (query - left_grid) * right) / (
+        divisor_grid - left_grid
     )
-    smallest = _smallest_finite_exponent(*terms)
-    # Scaling the smallest term to the binade around one costs the largest term
-    # `smallest` binades of headroom; back the exponent off by whatever that
-    # overruns the top of the range.
-    headroom = jnp.asarray(jnp.finfo(left_grid.dtype).maxexp - 1, dtype=largest.dtype)
-    exponent = jnp.maximum(smallest, largest - headroom)
-    scaled = tuple(scale_by_power_of_two(term, -exponent) for term in terms)
-    return scaled[0], scaled[1], scaled[2]
-
-
-def _smallest_finite_exponent(*terms: FloatND) -> IntND:
-    """Return the `frexp` exponent of the smallest finite nonzero term.
-
-    Zero and non-finite terms carry no scale of their own and are ignored; a group
-    holding nothing else scales by `2**0`, which leaves it alone.
-    """
-    magnitude = jnp.full_like(terms[0], jnp.inf)
-    for term in terms:
-        usable = jnp.isfinite(term) & (term != 0.0)
-        magnitude = jnp.minimum(magnitude, jnp.where(usable, jnp.abs(term), jnp.inf))
-    _mantissa, exponent = jnp.frexp(
-        jnp.where(jnp.isfinite(magnitude), magnitude, 1.0),
-    )
-    return exponent
+    # On a node the primal is the stored endpoint, but the read is still a
+    # point of the link's line: its derivative carries the line's slope times
+    # the node's motion relative to the query, as the certified reader's JVP
+    # does. `stop_gradient(inside) - inside` is a primal +0.0 whose tangent is
+    # minus the line's, so subtracting it keeps every endpoint bit (-0.0
+    # included) and swaps in the line's tangent. A zero-width self-bracket has
+    # no line and keeps its endpoint's tangent.
+    on_line = (right_grid != left_grid) & jnp.isfinite(inside)
+    zero = jnp.where(on_line, jax.lax.stop_gradient(inside) - inside, 0.0)
+    on_node = jnp.where(on_line, jax.lax.stop_gradient(endpoint), endpoint) - zero
+    return jnp.where(at_endpoint, on_node, inside)
 
 
 def _link_geometry(
@@ -198,36 +121,6 @@ def _link_geometry(
         jnp.where(at_left | degenerate, left, right),
         left_grid,
         jnp.where(degenerate, left_grid + 1.0, right_grid),
-    )
-
-
-def _link_terms(
-    *,
-    left: FloatND,
-    right: FloatND,
-    query: FloatND,
-    left_grid: FloatND,
-    right_grid: FloatND,
-) -> tuple[DoubleDouble, DoubleDouble, FloatND, BoolND]:
-    """Split a link read into its exact endpoint case and its affine quotient.
-
-    The quotient is homogeneous of degree one in the link's three abscissae, so
-    the link is measured on its own scale first.
-    """
-    at_endpoint, endpoint, left_grid, divisor_grid = _link_geometry(
-        query=query, left_grid=left_grid, right_grid=right_grid, left=left, right=right
-    )
-    left_grid, divisor_grid, query = _on_the_links_own_scale(
-        left_grid=left_grid, divisor_grid=divisor_grid, query=query
-    )
-    numerator = affine_numerator(
-        x0=left_grid, x1=divisor_grid, v0=left, v1=right, x_query=query
-    )
-    return (
-        numerator,
-        dd_from_difference(divisor_grid, left_grid),
-        endpoint,
-        at_endpoint,
     )
 
 
@@ -1046,7 +939,6 @@ def _batched_link_terms(
         query=q,
         left_grid=left_grid,
         right_grid=right_grid,
-        arithmetic="ordinary",
     )
     slope_high, slope_low = _slope_words(
         left_value=left_value,
@@ -1788,7 +1680,6 @@ def _read_ordinary_channel(
         query=flat_query,
         left_grid=lower_grid,
         right_grid=upper_grid,
-        arithmetic="ordinary",
     )
 
 
@@ -2139,7 +2030,6 @@ def _block_query_terms(
     block: FloatND,
     live: BoolND,
     flat: Float1D,
-    arithmetic: ComparisonArithmetic = "certified",
 ) -> _BlockTerms:
     """Bracket-and-read one segment block against every query.
 
@@ -2165,7 +2055,6 @@ def _block_query_terms(
         query=q,
         left_grid=spread_left_grid,
         right_grid=spread_right_grid,
-        arithmetic=arithmetic,
     )
     value_interp = read(left=left_value[None, :], right=right_value[None, :])
     policy_interp = read(left=left_policy[None, :], right=right_policy[None, :])
@@ -2391,9 +2280,7 @@ def _ordinary_block_best(
     dtype: jnp.dtype,
 ) -> tuple[_OrdinaryRank, tuple[FloatND, ...]]:
     """The block's own winner per query, as its rank and its channels."""
-    terms = _block_query_terms(
-        block=block, live=block_live, flat=flat, arithmetic="ordinary"
-    )
+    terms = _block_query_terms(block=block, live=block_live, flat=flat)
     excluded = jnp.full_like(terms.value, -jnp.inf)
     offered = _OrdinaryRank(
         value=jnp.where(terms.brackets, terms.value, excluded),
@@ -2446,7 +2333,6 @@ def _ordinary_block_best(
                     index=index,
                 ),
                 query=flat,
-                arithmetic="ordinary",
             ),
         )
     return (

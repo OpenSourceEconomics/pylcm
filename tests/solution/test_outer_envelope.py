@@ -12,17 +12,20 @@ pinned independently of the toy model and oracle.
 
 from typing import cast
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from _lcm.egm.carry import EGMCarry
+from _lcm.egm.continuation import _aggregate_child_choices
+from _lcm.egm.interp import prepare_padded_grid
 from _lcm.egm.outer_envelope import build_stacked_outer_carry
+from _lcm.solution.feasibility import BoundedResult
 from _lcm.solution.negm import _build_coh_shift_function
 from _lcm.typing import EconFunction, EconFunctionsMapping
 from lcm.exceptions import InvalidParamsError
-from lcm.typing import Float1D, FloatND
-from tests.solution._outer_envelope_reference import outer_envelope_at_query
+from lcm.typing import Float1D, FloatND, ScalarFloat
 
 
 def test_coh_shift_derives_from_the_declared_cost_alone() -> None:
@@ -114,15 +117,84 @@ def _identity_marginal(*, coh: Float1D) -> Float1D:
 
 def _read_stacked_cell(
     *, carry: EGMCarry, cell: tuple[int, ...], query: Float1D
-) -> Float1D:
-    """Read one leading cell of a stacked carry through the query-side envelope."""
-    value, _marginal = outer_envelope_at_query(
-        candidate_endog=carry.endog_grid[cell],
-        candidate_value=carry.value[cell],
-        candidate_marginal=carry.marginal_utility[cell],
-        x_query=query,
+) -> tuple[Float1D, Float1D]:
+    """Read value and marginal of one leading cell as the parent's kernel does."""
+    # The cell becomes the only node of the passive axis.
+    one_cell = EGMCarry(
+        endog_grid=carry.endog_grid[cell][None],
+        value=carry.value[cell][None],
+        marginal_utility=carry.marginal_utility[cell][None],
+        taste_shock_scale=carry.taste_shock_scale,
     )
-    return value
+    search_grid, valid_length = jax.vmap(jax.vmap(prepare_padded_grid))(
+        one_cell.endog_grid
+    )
+
+    def read(point: ScalarFloat) -> tuple[ScalarFloat, ScalarFloat]:
+        result = _aggregate_child_choices(
+            carry=one_cell,
+            prepared_search_grid=search_grid,
+            prepared_valid_length=valid_length,
+            has_taste_shocks=False,
+            child_index=(),
+            child_passive_values=(jnp.asarray(0.0),),
+            child_passive_grids=(jnp.asarray([0.0]),),
+            row_queries=point[None],
+            row_gradients=jnp.asarray([1.0]),
+            n_outer_candidates=carry.value.shape[-2],
+        )
+        assert not isinstance(result, BoundedResult)
+        return result
+
+    return jax.vmap(read)(query)
+
+
+def test_lifted_candidates_read_as_the_host_maximum_over_affine_rows() -> None:
+    """The stacked read equals a plain loop over the candidates at every query.
+
+    All rows are affine, so `np.interp` on the lifted nodes is their exact value.
+    A keeper and an adjuster cross between two nodes, and a one-node adjuster
+    wins above both. The queries lie below every support, on nodes, on both sides
+    of the crossing and above the single node. The marginal is the winner's
+    slope up to its last node and zero where its value is constant or infeasible.
+    """
+    grids = np.array([[0.0, 1.0, 2.0], [0.0, 1.0, 2.0], [2.25, np.nan, np.nan]])
+    values = np.array([[0.0, 1.0, 2.0], [1.9, 1.4, 0.9], [3.0, np.nan, np.nan]])
+    slopes = np.array([1.0, -0.5, 0.7])
+    shifts = np.array([0.0, 0.5, 0.5])
+    queries = np.array([-1.0, 0.0, 0.25, 0.5, 1.0, 1.4, 1.5, 1.75, 2.0, 2.6, 3.0])
+
+    candidates = tuple(
+        EGMCarry(
+            endog_grid=jnp.asarray(grid)[None, :],
+            value=jnp.asarray(value)[None, :],
+            marginal_utility=jnp.where(jnp.isnan(grid), jnp.nan, slope)[None, :],
+            taste_shock_scale=jnp.asarray(0.0),
+        )
+        for grid, value, slope in zip(grids, values, slopes, strict=True)
+    )
+    carry = build_stacked_outer_carry(
+        keeper_carry=candidates[0],
+        adjuster_carries=candidates[1:],
+        coh_shifts=jnp.asarray([shifts[1:]]),
+        durable_axis=-1,
+    )
+    got = _read_stacked_cell(carry=carry, cell=(0,), query=jnp.asarray(queries))
+
+    expected = []
+    for query in queries:
+        best = (-np.inf, 0.0)
+        for grid, value, slope, shift in zip(
+            grids, values, slopes, shifts, strict=True
+        ):
+            nodes = grid[~np.isnan(grid)] + shift
+            if query < nodes[0]:
+                continue
+            read = np.interp(query, nodes, value[~np.isnan(value)])
+            if read > best[0]:
+                best = (read, slope if query <= nodes[-1] else 0.0)
+        expected.append(best)
+    np.testing.assert_allclose(np.stack(got, axis=1), expected, rtol=1e-6, atol=1e-6)
 
 
 def test_adjuster_winning_by_delta_lifts_the_envelope_by_delta() -> None:
@@ -163,7 +235,7 @@ def test_adjuster_winning_by_delta_lifts_the_envelope_by_delta() -> None:
     # The stacked carry keeps every candidate: keeper + one adjuster.
     assert carry.value.shape == (1, 2, n_pad)
     query = jnp.asarray([3.0, 5.0, 7.0])
-    enveloped = _read_stacked_cell(carry=carry, cell=(0,), query=query)
+    enveloped, _ = _read_stacked_cell(carry=carry, cell=(0,), query=query)
     expected = jnp.sqrt(query) + delta
     np.testing.assert_allclose(np.asarray(enveloped), np.asarray(expected), atol=1e-3)
 
@@ -207,7 +279,7 @@ def test_adjuster_winning_only_on_a_subinterval_is_captured() -> None:
     # An off-node query in the winning interior: the envelope must equal the
     # adjuster (keeper + hump), strictly above the keeper.
     interior = jnp.asarray([4.7, 5.3])
-    enveloped_interior = _read_stacked_cell(carry=carry, cell=(0,), query=interior)
+    enveloped_interior, _ = _read_stacked_cell(carry=carry, cell=(0,), query=interior)
     expected_interior = jnp.sqrt(interior) + (0.5 - 0.08 * (interior - 5.0) ** 2)
     np.testing.assert_allclose(
         np.asarray(enveloped_interior), np.asarray(expected_interior), atol=1e-3
@@ -216,7 +288,7 @@ def test_adjuster_winning_only_on_a_subinterval_is_captured() -> None:
 
     # At the coh ends the keeper wins: the envelope equals the keeper value.
     ends = jnp.asarray([1.5, 8.5])
-    enveloped_ends = _read_stacked_cell(carry=carry, cell=(0,), query=ends)
+    enveloped_ends, _ = _read_stacked_cell(carry=carry, cell=(0,), query=ends)
     np.testing.assert_allclose(
         np.asarray(enveloped_ends), np.asarray(jnp.sqrt(ends)), atol=1e-3
     )
@@ -276,7 +348,7 @@ def test_envelope_broadcasts_over_a_discrete_leading_axis() -> None:
     assert carry.value.shape == (n_discrete, 1, 2, n_pad)
     query = jnp.asarray([3.0, 5.0, 7.0])
     for node in range(n_discrete):
-        enveloped = _read_stacked_cell(carry=carry, cell=(node, 0), query=query)
+        enveloped, _ = _read_stacked_cell(carry=carry, cell=(node, 0), query=query)
         expected = jnp.sqrt(query) + float(discrete_levels[node]) + delta
         np.testing.assert_allclose(
             np.asarray(enveloped), np.asarray(expected), atol=1e-3
@@ -355,7 +427,7 @@ def test_keeper_wins_when_no_adjuster_improves() -> None:
     )
 
     query = jnp.asarray([3.0, 5.0, 7.0])
-    enveloped = _read_stacked_cell(carry=carry, cell=(0,), query=query)
+    enveloped, _ = _read_stacked_cell(carry=carry, cell=(0,), query=query)
     expected = jnp.sqrt(query)
     np.testing.assert_allclose(np.asarray(enveloped), np.asarray(expected), atol=1e-3)
 

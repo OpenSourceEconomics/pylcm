@@ -20,14 +20,10 @@ a floor of 2^-126; the assertion demands only ten, far enough below the observat
 stay quiet under grid and solver churn and still fail the day the distance genuinely
 collapses.
 
-**Which reader this instruments is not cosmetic, and it has already moved once.**
-`envelope_at_query` returns `_envelope_exact(...).published` outright under
-`arithmetic="certified"`; only the ordinary path descends through `_along_link` to
-`affine_numerator`. This test first wrapped `affine_numerator` and went silently
-unreached the moment the certified reader took ownership of the read -- caught only
-because the reachability guard below refused to state a bound over zero calls. It now
-wraps `exact_affine_read`, which is where the published quotient is formed on the
-route this model actually takes.
+**Which reader this instruments is not cosmetic.** `envelope_at_query` returns
+`_envelope_exact(...).published` outright under `arithmetic="certified"`; only the
+ordinary path descends to `_along_link`. The test wraps `exact_affine_read`, which is
+where the published quotient is formed on the route this model takes.
 
 Three things this test is careful about, each of which cost a real measurement first:
 
@@ -46,8 +42,8 @@ Three things this test is careful about, each of which cost a real measurement f
   so the quotient's exponent is a *difference of exponents* and cannot underflow.
   The float64 host cross-check that established this -- 31.9 orders reported here
   against 32.4 measured there, conservative by under two exponents, which is the
-  direction a lower bound must err in -- was run against `affine_numerator`, the
-  reader this test no longer watches. It is quoted as evidence about `frexp`, which
+  direction a lower bound must err in -- was run on another reader, a
+  double-double form of the same quotient. It is quoted as evidence about `frexp`, which
   is unchanged, and not as a figure for the certified route; that route's number is
   the 35.2 above and has not been cross-checked against a host recomputation.
 

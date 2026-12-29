@@ -392,21 +392,20 @@ def _reduce_coincident_groups(
     group_max = jax.ops.segment_max(value_or_neg, group_id, num_segments=n)[group_id]
     is_max = finite & (value_sorted == group_max)
 
-    # Collapse a maximizer whose exogenous source already appears on an earlier
-    # maximizer of the same group. The test is group-wide, not only against the
-    # immediate predecessor, so an A, B, A run — two same-source copies split by a
-    # different source — keeps one A and the B rather than all three.
-    source = savings_sorted if use_savings else policy_sorted
-    idx = jnp.arange(n)
-    earlier_same_source_max = (
-        (group_id[:, None] == group_id[None, :])
-        & (source[:, None] == source[None, :])
-        & (idx[None, :] < idx[:, None])
-        & is_max[None, :]
+    # Drop a maximizer whose exogenous source already appears on an earlier
+    # maximizer of the same group. The stable sort by group and source puts copies
+    # next to each other and keeps the first one first, also in an A, B, A run.
+    # The NaN source of every other point equals nothing.
+    source = jnp.where(
+        is_max, savings_sorted if use_savings else policy_sorted, jnp.nan
     )
-    collapse = is_max & jnp.any(earlier_same_source_max, axis=1)
+    order = jnp.lexsort((source, group_id))
+    source_ordered = source[order]
+    repeats = (group_id[1:] == group_id[:-1]) & (
+        source_ordered[1:] == source_ordered[:-1]
+    )
+    keep = is_max & ~jnp.zeros(n, dtype=bool).at[order[1:]].set(repeats)
 
-    keep = finite & is_max & ~collapse
     grid_out = jnp.where(keep, grid_sorted, jnp.nan)
     policy_out = jnp.where(keep, policy_sorted, jnp.nan)
     value_out = jnp.where(keep, value_sorted, jnp.nan)
