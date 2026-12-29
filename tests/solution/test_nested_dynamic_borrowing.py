@@ -431,12 +431,12 @@ def _assert_published_bank(
     """The actual outer producer retains each candidate's complete row identity."""
     carry = published.continuations[EGM_CONTINUATION]
     assert isinstance(carry, EGMCarry)
-    leaves = carry.leaves()
+    leaves = carry.arrays()
     assert leaves[("value",)].shape[-2] == len(outputs)
     for index, output in enumerate(outputs):
         source = output.continuations[EGM_CONTINUATION]
         assert isinstance(source, EGMCarry)
-        native = source.leaves()
+        native = source.arrays()
         value, marginal = native[("value",)], native[("marginal_utility",)]
         if family == "nnbegm":
             marginal = jnp.where(jnp.isnan(value), 0.0, marginal)

@@ -36,15 +36,15 @@ pytestmark = pytest.mark.usefixtures("x64_enabled")
 
 ALIVE_0 = ("alive", 0, "main")
 DEAD_3 = ("dead", 3, "main")
-# Between the `alive` period-1 pair at width 2 (29588 reservation plus 1392
-# resident bytes, admitted) and the period-0 pair at width 2 (29588 plus 1520,
+# Between the `alive` period-1 pair at width 2 (29588 reservation plus 672
+# resident bytes, admitted) and the period-0 pair at width 2 (29588 plus 800,
 # refused); width 1 fits. The reservations are XLA's compiled memory analysis,
 # so they move with the installed jaxlib. The resident bytes leave out the
 # target carries the kernel declares as aligned reads: the reservation already
 # holds them as compiler inputs.
-_PAIR_REJECTS_ALIVE_0 = 31044
-# Below the smallest resident total of any `alive` core (1136 bytes at period 2).
-_RESIDENCY_FILLS_THE_BUDGET = 1100
+_PAIR_REJECTS_ALIVE_0 = 30324
+# Below the smallest resident total of any `alive` core (416 bytes at period 2).
+_RESIDENCY_FILLS_THE_BUDGET = 380
 
 
 class _Captured(TypedDict, total=False):
@@ -238,8 +238,7 @@ def test_bounded_search_logs_each_evaluation_with_its_decision(
 
     assert (
         "bounded width search regime 'dead', core 'main', period 3: evaluation 1 at "
-        "{'cell': 8} — 304 reservation plus 1064 resident bytes, admitted"
-        in caplog.text
+        "{'cell': 8} — 304 reservation plus 344 resident bytes, admitted" in caplog.text
     )
 
 

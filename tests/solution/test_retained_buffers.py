@@ -77,7 +77,7 @@ def _authority_arrays(solution: SolutionResult) -> tuple[jax.Array, ...]:
         arrays.extend(binding.public_template_leaves)
         if binding.snapshot is not None:
             arrays.extend(binding.snapshot.leaves)
-    return tuple(arrays)
+    return tuple(array for array in arrays if isinstance(array, jax.Array))
 
 
 def test_eager_entries_and_both_authority_templates_are_observed_without_reads(

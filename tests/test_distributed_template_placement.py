@@ -102,7 +102,7 @@ def test_dcegm_template_follows_selected_single_device(*, device: int) -> None:
     template = model._regimes["working"].solution.continuation_template
     leaves = jax.tree.leaves(template)
     assert any(leaf.ndim == 0 for leaf in leaves)
-    assert all({d.id for d in leaf.devices()} == {device} for leaf in leaves)
+    assert all({d.id for d in leaf.sharding.device_set} == {device} for leaf in leaves)
 
 
 @pytest.mark.parametrize("leaf", ["state_values", "scalar", "auxiliary"])

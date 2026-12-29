@@ -199,6 +199,7 @@ def test_outer_stack_preserves_conditional_query_buffers(
         if path == ("floor_used",):
             assert actual is leaf
         else:
+            assert isinstance(leaf, jax.Array)
             axis = -3 if path[0] == "liquid_corner_data" else -2
             np.testing.assert_array_equal(actual, jnp.stack((leaf, leaf), axis=axis))
 

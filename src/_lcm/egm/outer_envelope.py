@@ -39,7 +39,7 @@ def stack_candidate_carries(
     """Stack finite outer candidates without taking a nodewise maximum."""
     if not candidates:
         raise ValueError("At least one outer candidate is required.")
-    leaves = tuple(candidate.leaves() for candidate in candidates)
+    leaves = tuple(candidate.arrays() for candidate in candidates)
     if all(candidate.query_data_for_transport() is None for candidate in candidates):
         values = tuple(
             jnp.where(jnp.isnan(leaf[("value",)]), -jnp.inf, leaf[("value",)])
@@ -100,7 +100,7 @@ def build_stacked_outer_carry(
         `(n_candidates, n_pad)` block the query-side maximum consumes.
 
     """
-    leading_shape = keeper_carry.leaves()[("endog_grid",)].shape[:-1]
+    leading_shape = keeper_carry.arrays()[("endog_grid",)].shape[:-1]
     normalized_axis = durable_axis % len(leading_shape)
     n_durable = leading_shape[normalized_axis]
     if coh_shifts.shape[0] != n_durable:

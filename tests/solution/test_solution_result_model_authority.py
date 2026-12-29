@@ -32,9 +32,15 @@ from lcm.solver_api import (
     ArtifactStore,
     SolutionResult,
 )
+from tests.conformance_solver import ReferenceSolver
 from tests.solution.test_solution_result import _small_grid_search_inputs
+from tests.test_external_solver_conformance import (
+    _PARAMS as _CONFORMANCE_PARAMS,
+)
+from tests.test_external_solver_conformance import (
+    _model as _conformance_model,
+)
 from tests.test_models import n_nbegm_discrete_toy as discrete_toy
-from tests.test_models import nbegm_ride_discrete_toy as ride_toy
 from tests.test_models.n_nbegm_toy import RegimeId
 
 _PARAMS = {"discount_factor": 0.95, "alive": {"premium": 1.0}}
@@ -334,9 +340,11 @@ def test_an_evicted_generation_leaves_the_cache_with_its_last_holder() -> None:
 
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
 def test_published_generation_live_roots_include_lazy_authority_templates() -> None:
-    """Real policy authority storage joins its already-published generation roots."""
-    model = discrete_toy.build_model(variant="n_nbegm", n_periods=2)
-    flat, generation, _ = model._prepare_call(params=_PARAMS, array_writer=None)
+    """Arrays of a custom solver's template join the published generation's roots."""
+    model = _conformance_model(solver=ReferenceSolver())
+    flat, generation, _ = model._prepare_call(
+        params=_CONFORMANCE_PARAMS, array_writer=None
+    )
     assert model._generation_cache._cached.entries[generation.key] is generation
     assert not generation._authority
     original = canonical_generation_roots(declarations=(generation.roots,))
@@ -354,21 +362,19 @@ def test_published_generation_live_roots_include_lazy_authority_templates() -> N
         flat_params=flat, process_grid_resolver=None, materializer=None
     )[0]
     assert generation._authority.get(True) is authority
-    policy = authority.artifacts[
-        ArtifactRef(step=0, regime="alive", key=SIMULATION_POLICY)
-    ]
-    policy_arrays = retained_artifact_authority_buffers(authority=policy)
-    assert policy_arrays
-    policy_footprint = measure_buffer_footprint(tree=policy_arrays)
-    # A new Python wrapper is insufficient: require genuinely new live storage.
-    assert (
-        union_buffer_footprints(footprints=(before_footprint, policy_footprint)).spans
-        != before_footprint.spans
-    )
     authority_arrays = tuple(
         array
         for artifact in authority.artifacts.values()
         for array in retained_artifact_authority_buffers(authority=artifact)
+    )
+    assert authority_arrays
+    authority_footprint = measure_buffer_footprint(tree=authority_arrays)
+    # A new Python wrapper is insufficient: require genuinely new live storage.
+    assert (
+        union_buffer_footprints(
+            footprints=(before_footprint, authority_footprint)
+        ).spans
+        != before_footprint.spans
     )
     expected = measure_buffer_footprint(tree=(original, authority_arrays))
     live = canonical_generation_roots(declarations=model._generation_cache.roots())
@@ -419,9 +425,9 @@ def _entry_owner() -> SimulationEntryAllocations:
 
 def test_declared_authority_miss_charges_its_build_and_a_hit_charges_nothing() -> None:
     """An owner is charged for the authority it built, never for a published one."""
-    model = ride_toy.build_model(variant="nbegm")
+    model = _conformance_model(solver=ReferenceSolver())
     flat, generation, _ = model._prepare_call(
-        params=ride_toy.build_params(), array_writer=None
+        params=_CONFORMANCE_PARAMS, array_writer=None
     )
     owner = _entry_owner()
     before = owner.snapshot().spans

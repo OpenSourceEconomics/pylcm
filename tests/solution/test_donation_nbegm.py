@@ -49,10 +49,12 @@ def test_values_only_nbegm_dispatch_donates_the_marginal_leaf(
 
     def observe(**kwargs: Unpack[RunPeriodKernelKwargs]) -> RunPeriodKernelResult:
         cores = kwargs["compiled_cores"]
-        if kwargs["regime_name"] == "alive":
-            carry = kwargs["next_regime_to_continuation"]["alive"]
-            assert isinstance(carry, EGMCarry)
-            assert isinstance(carry.marginal_utility, jax.Array)
+        carry = kwargs["next_regime_to_continuation"]["alive"]
+        assert isinstance(carry, EGMCarry)
+        # Before `alive` is solved for the first time, its continuation has no data.
+        if kwargs["regime_name"] == "alive" and isinstance(
+            carry.marginal_utility, jax.Array
+        ):
             assert not carry.marginal_utility.is_deleted()
             for name, core in cores.items():
                 assert isinstance(core, PlannedCore)

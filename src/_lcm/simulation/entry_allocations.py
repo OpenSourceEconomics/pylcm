@@ -85,7 +85,6 @@ lazy from _lcm.simulation.eager_stages import run_eager_stage
 lazy from _lcm.simulation.memory import SimulationMemory, run_simulation_producer
 lazy from _lcm.simulation.process_grids import _aval_schema, _read_process_operand
 lazy from _lcm.solution.generation import canonical_generation_roots
-lazy from _lcm.solution.model_authority import _zeros_for_template
 lazy from lcm.exceptions import ExecutionPlanningError
 
 # The replay inputs resolved from a solution, keyed by period and regime: values,
@@ -694,7 +693,6 @@ class SimulationEntryAllocations:
         if not any(
             source is candidate
             for candidate in (
-                _zeros_for_template,
                 _grid_placeholder,
                 _literal_bound_isfinite,
                 _validation_grid_max,

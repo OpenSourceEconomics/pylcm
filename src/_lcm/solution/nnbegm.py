@@ -882,7 +882,7 @@ class NNBEGM(TwoMarginSolver):
                         else query_model.authority,
                         retains_discrete_action_rows=query_model is not None,
                     ),
-                )
+                ).without_data()
             ),
             # Both inner margins are solved by the inner solver, so both sets of
             # parameter-dependent preconditions still apply to this regime.

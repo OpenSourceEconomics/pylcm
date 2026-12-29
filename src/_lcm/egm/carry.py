@@ -40,6 +40,7 @@ from _lcm.egm.query_data import (
     build_template_egm_query_data as build_template_egm_query_data,  # noqa: PLC0414
 )
 from _lcm.grids import Grid
+from lcm._solver_api.replay import ContinuationLeaf
 from lcm.exceptions import UnsupportedOperationError
 from lcm.solver_api import (
     EGM_CONTINUATION,
@@ -198,9 +199,9 @@ class EGMCarry:
         """Return the optional whole query record without copying its buffers."""
         return self.query_data
 
-    def leaves(self) -> frozendict[tuple[str, ...], NumericQueryLeaf]:
+    def leaves(self) -> frozendict[tuple[str, ...], ContinuationLeaf]:
         """Return every published array of this carry by its field path."""
-        leaves: dict[tuple[str, ...], NumericQueryLeaf] = {
+        leaves: dict[tuple[str, ...], ContinuationLeaf] = {
             (name,): getattr(self, name)
             for name in _EGM_CARRY_FIELDS
             if name != "query_data" and getattr(self, name) is not None
@@ -213,6 +214,46 @@ class EGMCarry:
                 }
             )
         return frozendict(leaves)
+
+    def arrays(self) -> frozendict[tuple[str, ...], NumericQueryLeaf]:
+        """Return `leaves()` of a carry with data; raise for an abstract template."""
+        leaves = self.leaves()
+        arrays = frozendict(
+            {
+                path: leaf
+                for path, leaf in leaves.items()
+                if not isinstance(leaf, jax.ShapeDtypeStruct)
+            }
+        )
+        if len(arrays) != len(leaves):
+            raise TypeError("An abstract EGM continuation template has no data.")
+        return arrays
+
+    def __getstate__(self) -> frozendict[str, PytreeChild | EGMQueryData]:
+        """Pickle a placed abstract template without its devices.
+
+        JAX pickles an array without its devices too, but it cannot pickle the
+        placement of an abstract leaf.
+        """
+        placed = any(
+            isinstance(leaf, jax.ShapeDtypeStruct) and leaf.sharding is not None
+            for leaf in jax.tree.leaves(self)
+        )
+        carry = jax.tree.map(_without_placement, self) if placed else self
+        fields = {name: getattr(carry, name) for name in _EGM_CARRY_FIELDS}
+        return frozendict({**fields, "placed": placed})
+
+    def __setstate__(
+        self,
+        state: frozendict[str, PytreeChild | EGMQueryData]
+        | dict[str, PytreeChild | EGMQueryData],  # noqa: IMM001 - files written by earlier versions hold a dict
+    ) -> None:
+        """Place a placed template on the default device, where arrays unpickle to."""
+        for name in _EGM_CARRY_FIELDS:
+            value = state[name]
+            if state.get("placed", False):
+                value = jax.tree.map(_on_default_device, value)
+            object.__setattr__(self, name, value)
 
     def _flat_rows(self, *, array: FloatND) -> Float2D:
         """Collapse every leading axis of one payload row set."""
@@ -229,6 +270,24 @@ class EGMCarry:
             fp_slopes=self._flat_rows(array=self.marginal_utility),
             x_query=jnp.broadcast_to(query, self.endog_grid.shape[:-1]).reshape(-1),
         )
+
+
+def _without_placement(leaf: PytreeChild) -> PytreeChild:
+    """Drop the devices of an abstract leaf and keep every other leaf."""
+    if not isinstance(leaf, jax.ShapeDtypeStruct):
+        return leaf
+    return jax.ShapeDtypeStruct(leaf.shape, leaf.dtype)
+
+
+def _on_default_device(leaf: PytreeChild) -> PytreeChild:
+    """Describe an abstract leaf on the default device and keep every other leaf."""
+    if not isinstance(leaf, jax.ShapeDtypeStruct):
+        return leaf
+    return jax.ShapeDtypeStruct(
+        leaf.shape,
+        leaf.dtype,
+        sharding=jax.sharding.make_single_device_sharding(jax.devices()[0]),
+    )
 
 
 # Pytree registration with an `__init__`-bypassing unflatten: JAX's transform

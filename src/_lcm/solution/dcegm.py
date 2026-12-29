@@ -510,8 +510,10 @@ class DCEGM(OneMarginSolver):
 
     def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:
         """Preserve ordinary numerical preparation followed by program assembly."""
+        kernels = self.build_inner_period_kernels(context=context)
+        spec = cast("EGMContinuationSpec", kernels.continuation_spec)
         return publish_member_axis(
-            kernels=self.build_inner_period_kernels(context=context),
+            kernels=replace(kernels, continuation_spec=spec.without_data()),
             members=context.members,
         )
 

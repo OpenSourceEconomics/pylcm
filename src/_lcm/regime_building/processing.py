@@ -5269,7 +5269,7 @@ def _finish_solution_phase(
         continuation_spec = EGMContinuationSpec(
             template=egm_carry_template,
             layout=solver.egm_continuation_layout,
-        )
+        ).without_data()
 
     _fail_if_template_is_misplaced(
         regime_name=regime_name,

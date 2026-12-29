@@ -1968,7 +1968,7 @@ def _fail_if_template_is_misplaced(
         )
     )
     for leaf in jax.tree.leaves(template):
-        if not isinstance(leaf, Array):
+        if not isinstance(leaf, Array | jax.ShapeDtypeStruct) or leaf.sharding is None:
             continue
         found = tuple(sorted(device.id for device in leaf.sharding.device_set))
         if found != expected:

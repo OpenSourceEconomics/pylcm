@@ -2697,7 +2697,9 @@ def _match_continuation_template_sharding(
 
 
 # keyword-only-exempt: library-callback=jax.tree.map
-def _match_leaf_pair_sharding(leaf: ValueND, template_leaf: ValueND) -> ValueND:
+def _match_leaf_pair_sharding(
+    leaf: ValueND, template_leaf: ValueND | jax.ShapeDtypeStruct
+) -> ValueND:
     """Place one continuation leaf on its template leaf's sharding."""
     return _match_leaf_template_sharding(leaf=leaf, template_leaf=template_leaf)
 
@@ -2842,9 +2844,10 @@ def _build_continuation_templates(
 
     Dated continuation schemas are inventoried separately and selected by actual
     producer date when lowering a reader. Constant schemas preserve their
-    original pytree structure across periods. The V and
-    gated-edge templates occupy no device memory: programs are lowered against
-    them but never called with them.
+    original pytree structure across periods. The V and gated-edge templates and
+    the continuation templates of the shipped solvers occupy no device memory:
+    programs are lowered against them but never called with them. An external
+    solver's continuation template is kept as the solver declares it.
 
     - the V template holds an abstract array per regime, shaped (and sharded)
       like the regime's V array;
@@ -3482,7 +3485,11 @@ def _release_closed_period_inputs(
         registry = outcome.registry
         for record in outcome.records:
             released_artifact = cast("ValueArtifactAddress", record.artifact)
-            if locate_artifact(inputs=inputs, artifact=released_artifact) is not None:
+            # Two keys can name one buffer. The first record replaces its leaf by the
+            # template, and the second then finds nothing left to replace.
+            if isinstance(
+                locate_artifact(inputs=inputs, artifact=released_artifact), jax.Array
+            ):
                 inputs = substitute_artifact(
                     inputs=inputs, templates=templates, artifact=released_artifact
                 )

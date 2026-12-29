@@ -915,16 +915,19 @@ def build_solution_authority[M: DatedGenerationMaterializer | None](  # noqa: C9
                 egm_node_count=egm_node_count,
             )
             if policy_type is not None:
-                (
-                    policy_persistence,
-                    policy_template,
-                    materializer,
-                ) = _policy_persistence_and_template(
-                    policy_read=policy_read,
-                    policy_shape=policy_shape,
-                    period=period,
-                    expected_replay_capability=expected_capability,
-                    materializer=materializer,
+                policy_persistence = (
+                    PersistencePolicy.NOT_PERSISTED
+                    if policy_read is None
+                    else PersistencePolicy.MODEL_VERIFIABLE
+                )
+                policy_template = jax.eval_shape(
+                    functools.partial(
+                        _policy_template,
+                        policy_read=policy_read,
+                        policy_shape=policy_shape,
+                        period=period,
+                        expected_replay_capability=expected_capability,
+                    )
                 )
                 if policy_template is None:
                     policy_snapshot = None
@@ -2865,12 +2868,14 @@ def _bind_adaptive_policy[M: DatedGenerationMaterializer | None](
     if not isinstance(policy_read, NNBEGMPolicyRead):
         raise TypeError("Generated adaptive replay authority has no NNBEGM route.")
     old_authority = authority.artifacts[ref]
-    template, materializer = _adaptive_policy_template(
-        policy_read=policy_read,
-        policy_shape=descriptor.shape,
-        expected_replay_capability=descriptor.expected_replay_capability,
-        adaptive_outer_nodes=adaptive_outer_nodes,
-        materializer=materializer,
+    template = jax.eval_shape(
+        functools.partial(
+            _adaptive_policy_template,
+            policy_read=policy_read,
+            policy_shape=descriptor.shape,
+            expected_replay_capability=descriptor.expected_replay_capability,
+            adaptive_outer_nodes=adaptive_outer_nodes,
+        )
     )
     template_snapshot, template_containers, materializer = (
         _snapshot_artifact_template_once(
@@ -2951,7 +2956,7 @@ def _bind_diagnostics[C: _ArrayCopier | None](
         channel=ArtifactChannel.DIAGNOSTIC,
         persistence=PersistencePolicy.MODEL_VERIFIABLE,
         payload_runtime_type=SolverDiagnostics,
-        template=template,
+        template=jax.eval_shape(lambda diagnostics: diagnostics, template),
         applicable=True,
         required=False,
         array_copier=array_copier,
@@ -3003,88 +3008,35 @@ def _policy_shape_and_node_count(
     return (*policy_read.row_axis_lengths_by_period[period], node_count), node_count
 
 
-def _zeros_for_template(*, schema: jax.ShapeDtypeStruct) -> jax.Array:
-    """Materialize a zero template from its exact metadata schema."""
-    return jnp.zeros(schema.shape, dtype=schema.dtype)
-
-
-def _materialize_authority_zeros[M: DatedGenerationMaterializer | None](
-    *, schema: jax.ShapeDtypeStruct, materializer: M
-) -> tuple[jax.Array, M]:
-    """Admit the original zero-template factory from its exact metadata schema.
-
-    The zeros come with the materializer that holds them; without one they are
-    allocated directly.
-    """
-    if materializer is None:
-        return _zeros_for_template(schema=schema), materializer
-    return materializer.with_produced(
-        function=functools.partial(_zeros_for_template, schema=schema),
-        arguments=frozendict({}),
-    )
-
-
-def _write_authority_values[M: DatedGenerationMaterializer | None](
-    *,
-    values: tuple[float, ...] | tuple[int, ...] | tuple[tuple[int, ...], ...],
-    dtype: str,
-    name: str,
-    materializer: M,
-) -> tuple[jax.Array, M]:
-    """Upload declared template values, admitted when a materializer is given."""
-    if materializer is None:
-        return jnp.asarray(values, dtype=dtype), materializer
-    return materializer.with_written(
-        value=np.asarray(values, dtype=dtype), dtype=np.dtype(dtype), name=name
-    )
-
-
-def _policy_persistence_and_template[M: DatedGenerationMaterializer | None](
+def _policy_template(
     *,
     policy_read: EGMPolicyRead | NBEGMPolicyRead | NNBEGMPolicyRead | None,
     policy_shape: tuple[int, ...] | None,
     period: int,
     expected_replay_capability: OuterReplayCapability | None,
-    materializer: M,
-) -> tuple[
-    PersistencePolicy, EGMSimPolicy | NBEGMGridPolicy | NNBEGMSimPolicy | None, M
-]:
-    """Return the route's persistence policy and model-built PyTree template.
+) -> EGMSimPolicy | NBEGMGridPolicy | NNBEGMSimPolicy | None:
+    """Build the route's policy template; only its shapes and dtypes matter.
 
-    Both come with the materializer that holds the template's zeros.
+    Called under `jax.eval_shape`, so that it occupies no device memory.
     """
     if isinstance(policy_read, EGMPolicyRead):
         if policy_shape is None:
             raise TypeError("An EGM replay route has no model-owned policy shape.")
-        if materializer is None:
-            row = jnp.zeros(policy_shape, dtype=policy_read.float_dtype)
-        else:
-            row, materializer = _materialize_authority_zeros(
-                schema=jax.ShapeDtypeStruct(policy_shape, policy_read.float_dtype),
-                materializer=materializer,
-            )
-        return (
-            PersistencePolicy.MODEL_VERIFIABLE,
-            EGMSimPolicy(
-                endog_grid=row,
-                policy=row,
-                value=row,
-                marginal_utility=row,
-                row_discrete_state_names=policy_read.row_discrete_state_names,
-                row_passive_state_names=policy_read.row_passive_state_names,
-                row_discrete_action_names=policy_read.row_discrete_action_names,
-            ),
-            materializer,
+        row = jnp.zeros(policy_shape, dtype=policy_read.float_dtype)
+        return EGMSimPolicy(
+            endog_grid=row,
+            policy=row,
+            value=row,
+            marginal_utility=row,
+            row_discrete_state_names=policy_read.row_discrete_state_names,
+            row_passive_state_names=policy_read.row_passive_state_names,
+            row_discrete_action_names=policy_read.row_discrete_action_names,
         )
 
     if isinstance(policy_read, NBEGMPolicyRead):
-        nbegm_template, materializer = _nbegm_policy_template(
-            policy_read=policy_read,
-            policy_shape=policy_shape,
-            period=period,
-            materializer=materializer,
+        return _nbegm_policy_template(
+            policy_read=policy_read, policy_shape=policy_shape, period=period
         )
-        return PersistencePolicy.MODEL_VERIFIABLE, nbegm_template, materializer
 
     if isinstance(policy_read, NNBEGMPolicyRead):
         if policy_read.replay_policy_is_nested:
@@ -3092,7 +3044,7 @@ def _policy_persistence_and_template[M: DatedGenerationMaterializer | None](
             # has settled the shared outer mesh; it is bound then, together with
             # the candidate axis that carries the mesh nodes. Both persist with
             # the result, so a consumer reads the nodes from the descriptor.
-            return PersistencePolicy.MODEL_VERIFIABLE, None, materializer
+            return None
         if (
             policy_shape is None
             or policy_read.outer_grid_values is None
@@ -3102,104 +3054,68 @@ def _policy_persistence_and_template[M: DatedGenerationMaterializer | None](
             raise TypeError(
                 "A finite NNBEGM replay route lacks model-verifiable policy facts."
             )
-        bank, materializer = _materialize_authority_zeros(
-            schema=jax.ShapeDtypeStruct(policy_shape, policy_read.float_dtype),
-            materializer=materializer,
-        )
-        outer_grid_values, materializer = _write_authority_values(
-            values=policy_read.outer_grid_values,
-            dtype=policy_read.float_dtype,
-            name="outer_grid_values",
-            materializer=materializer,
-        )
+        bank = jnp.zeros(policy_shape, dtype=policy_read.float_dtype)
         discrete_codes = None
         if policy_read.discrete_action_names:
-            discrete_codes, materializer = _write_authority_values(
-                values=policy_read.candidate_discrete_action_codes,
+            discrete_codes = jnp.zeros(
+                np.shape(policy_read.candidate_discrete_action_codes),
                 dtype=policy_read.integer_dtype,
-                name="candidate_discrete_actions",
-                materializer=materializer,
             )
-        return (
-            PersistencePolicy.MODEL_VERIFIABLE,
-            NNBEGMSimPolicy(
-                candidate_inner_action=bank,
-                candidate_outer_target=bank,
-                candidate_value=bank,
-                outer_grid_values=outer_grid_values,
-                state_names=policy_read.state_names,
-                inner_action_name=policy_read.inner_action_name,
-                outer_action_name=policy_read.outer_action_name,
-                n_keeper_candidates=policy_read.n_keeper_candidates,
-                replay_capability=expected_replay_capability,
-                candidate_discrete_actions=discrete_codes,
-                discrete_action_names=policy_read.discrete_action_names,
+        return NNBEGMSimPolicy(
+            candidate_inner_action=bank,
+            candidate_outer_target=bank,
+            candidate_value=bank,
+            outer_grid_values=jnp.zeros(
+                len(policy_read.outer_grid_values), dtype=policy_read.float_dtype
             ),
-            materializer,
+            state_names=policy_read.state_names,
+            inner_action_name=policy_read.inner_action_name,
+            outer_action_name=policy_read.outer_action_name,
+            n_keeper_candidates=policy_read.n_keeper_candidates,
+            replay_capability=expected_replay_capability,
+            candidate_discrete_actions=discrete_codes,
+            discrete_action_names=policy_read.discrete_action_names,
         )
 
-    return PersistencePolicy.NOT_PERSISTED, None, materializer
+    return None
 
 
-def _nbegm_policy_template[M: DatedGenerationMaterializer | None](
+def _nbegm_policy_template(
     *,
     policy_read: NBEGMPolicyRead,
     policy_shape: tuple[int, ...] | None,
     period: int,
-    materializer: M,
-) -> tuple[NBEGMGridPolicy, M]:
-    """Build the NB-EGM state-grid policy template from the route's facts.
-
-    The template comes with the materializer that holds its zeros.
-    """
+) -> NBEGMGridPolicy:
+    """Build the NB-EGM state-grid policy template from the route's facts."""
     if policy_shape is None:
         raise TypeError("An NB-EGM replay route has no model-owned policy shape.")
-    if materializer is None:
-        action = jnp.zeros(policy_shape, dtype=policy_read.float_dtype)
-    else:
-        action, materializer = _materialize_authority_zeros(
-            schema=jax.ShapeDtypeStruct(policy_shape, policy_read.float_dtype),
-            materializer=materializer,
-        )
+    action = jnp.zeros(policy_shape, dtype=policy_read.float_dtype)
     jumps = None
     if policy_read.n_jumps:
-        jump_schema = jax.ShapeDtypeStruct(
-            policy_read.jump_shape(period=period), policy_read.float_dtype
-        )
-        jumps, materializer = _materialize_authority_zeros(
-            schema=jump_schema, materializer=materializer
+        jumps = jnp.zeros(
+            policy_read.jump_shape(period=period), dtype=policy_read.float_dtype
         )
     if not policy_read.discrete_action_names:
-        value, materializer = _materialize_authority_zeros(
-            schema=jax.ShapeDtypeStruct((*policy_shape, 1), policy_read.float_dtype),
-            materializer=materializer,
-        )
-        return (
-            NBEGMGridPolicy(
-                action=action,
-                state_names=policy_read.state_names,
-                value=value,
-                jumps=jumps,
-            ),
-            materializer,
+        return NBEGMGridPolicy(
+            action=action,
+            state_names=policy_read.state_names,
+            value=jnp.zeros((*policy_shape, 1), dtype=policy_read.float_dtype),
+            jumps=jumps,
         )
     bank = jnp.broadcast_to(
         action, (len(policy_read.branch_discrete_action_codes), *policy_shape)
     )
-    return (
-        NBEGMGridPolicy(
-            action=action,
-            state_names=policy_read.state_names,
-            branch_inner_action=bank,
-            branch_value=bank,
-            branch_discrete_actions=jnp.asarray(
-                policy_read.branch_discrete_action_codes,
-                dtype=policy_read.integer_dtype,
-            ),
-            discrete_action_names=policy_read.discrete_action_names,
-            jumps=jumps,
+    return NBEGMGridPolicy(
+        action=action,
+        state_names=policy_read.state_names,
+        branch_inner_action=bank,
+        branch_value=bank,
+        branch_discrete_actions=jnp.zeros(
+            np.shape(policy_read.branch_discrete_action_codes),
+            dtype=policy_read.integer_dtype,
         ),
-        materializer,
+        discrete_action_names=policy_read.discrete_action_names,
+        jumps=jumps,
     )
 
 
@@ -3218,18 +3134,14 @@ def _inner_policy_from_array(
     )
 
 
-def _adaptive_policy_template[M: DatedGenerationMaterializer | None](
+def _adaptive_policy_template(
     *,
     policy_read: NNBEGMPolicyRead,
     policy_shape: tuple[int, ...] | None,
     expected_replay_capability: OuterReplayCapability | None,
     adaptive_outer_nodes: tuple[float, ...],
-    materializer: M,
-) -> tuple[NestedEGMSimPolicy, M]:
-    """Build a private same-model template from declared facts and generated axes.
-
-    The template comes with the materializer that holds its arrays.
-    """
+) -> NestedEGMSimPolicy:
+    """Build a private same-model template from declared facts and generated axes."""
     if (
         policy_shape is None
         or expected_replay_capability is None
@@ -3241,24 +3153,12 @@ def _adaptive_policy_template[M: DatedGenerationMaterializer | None](
         or policy_read.value_rtol is None
     ):
         raise TypeError("An adaptive NNBEGM route lacks model-owned replay facts.")
-    row, materializer = _materialize_authority_zeros(
-        schema=jax.ShapeDtypeStruct(policy_shape, policy_read.float_dtype),
-        materializer=materializer,
+    row = jnp.zeros(policy_shape, dtype=policy_read.float_dtype)
+    outer_nodes = jnp.zeros(len(adaptive_outer_nodes), dtype=policy_read.float_dtype)
+    candidate_row = jnp.zeros(
+        (len(adaptive_outer_nodes), *policy_shape), dtype=policy_read.float_dtype
     )
-    candidate_row, materializer = _materialize_authority_zeros(
-        schema=jax.ShapeDtypeStruct(
-            (len(adaptive_outer_nodes), *policy_shape), policy_read.float_dtype
-        ),
-        materializer=materializer,
-    )
-    outer_nodes, materializer = _write_authority_values(
-        values=adaptive_outer_nodes,
-        dtype=policy_read.float_dtype,
-        name="adaptive_outer_nodes",
-        materializer=materializer,
-    )
-
-    template = NestedEGMSimPolicy(
+    return NestedEGMSimPolicy(
         keeper=_inner_policy_from_array(policy_read=policy_read, array=row),
         adjuster=OuterPolicyBank(
             outer_nodes=outer_nodes,
@@ -3279,7 +3179,6 @@ def _adaptive_policy_template[M: DatedGenerationMaterializer | None](
         value_atol=policy_read.value_atol,
         value_rtol=policy_read.value_rtol,
     )
-    return template, materializer
 
 
 __all__ = [

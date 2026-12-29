@@ -57,6 +57,7 @@ from tests.test_external_solver_conformance import (
 from tests.test_external_solver_conformance import (
     _solve as _solve_conformance,
 )
+from tests.test_models import n_nbegm_toy
 from tests.test_models.initial_nodes import initial_nodes_of
 
 
@@ -221,6 +222,46 @@ def test_foreign_copy_bank_is_live_before_the_next_copy(
         log_level="off",
     )
     assert inspected
+
+
+def test_budgeted_run_copies_no_template_of_a_shipped_solver(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A budgeted run makes no copy of a template that the memory plan cannot see.
+
+    The template of the regime's continuation has no data, so there is nothing to
+    copy in the solve or in the simulation from a solution that the model does not
+    recognize as its own.
+    """
+    copied: list[str] = []
+    copy_leaf = authority_module._copy_artifact_array_leaf
+
+    def record[C: entries._ArrayCopier | None](
+        *, leaf: jax.Array, label: str, array_copier: C
+    ) -> tuple[jax.Array, C]:
+        copied.append(label)
+        return copy_leaf(leaf=leaf, label=label, array_copier=array_copier)
+
+    monkeypatch.setattr(authority_module, "_copy_artifact_array_leaf", record)
+    model = n_nbegm_toy.build_model(
+        variant="negm", execution_config=ExecutionConfig(device_memory_bytes=2**30)
+    )
+    params = {"discount_factor": 0.95}
+    solution = model.solve(params=params, log_level="off")
+    assert solution._artifact_authority
+    model.simulate(
+        params=params,
+        solution=replace(solution),
+        initial_conditions={
+            "wealth": jnp.array([4.3, 11.7]),
+            "illiquid": jnp.array([1.37, 6.6]),
+            "age": jnp.array([20.0, 20.0]),
+            "regime_id": jnp.zeros(2, dtype=jnp.int32),
+        },
+        log_level="off",
+    )
+    assert [label for label in copied if "template leaf" in label] == []
+    assert [label for label in copied if "cached leaf" in label] == []
 
 
 def test_generous_budget_foreign_copy_is_valid_and_preserves_originals() -> None:
