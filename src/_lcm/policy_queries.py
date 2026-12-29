@@ -125,6 +125,7 @@ from lcm.typing import (
     RegimeName,
     StateName,
 )
+lazy from _lcm.composition_queries import _WEIGHT_READ
 lazy from _lcm.outside_values import (
     _TableArguments,
     outside_value_program,
@@ -309,6 +310,8 @@ class OutsideValueRead:
     the grid points the reader is solved on and every node of this state. None for
     every other read.
     """
+    own_observed: frozenset[ShockName] = frozenset()
+    """Shocks the reader observes when it prices its own problem at another node."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -984,6 +987,19 @@ class ScalarPolicyQueries:
         )
         if any(prepared[name] is not fixed for name, fixed in arguments.items()):
             arguments = prepared
+        root = self.definitions[self.root]
+        # Only the acting regime and its direct fixed-weight Raw reads see the
+        # realised draw. A destination still prices its own hidden information.
+        realised_queries = (
+            frozenset()
+            if frame is None
+            else frozenset((self.root,))
+            | frozenset(
+                root.inputs[operand]
+                for operand in root.input_order
+                if root.state_updates and operand.startswith(_WEIGHT_READ)
+            )
+        )
         answers = {}
         for name in order:
             node = self.definitions[name]
@@ -1015,7 +1031,7 @@ class ScalarPolicyQueries:
                     ),
                     projection_operands=cast("ProjectionOperands", fixed[_PROJECTION]),
                     information_arguments=arguments,
-                    realised_root=self.root if frame is not None else None,
+                    realised_queries=realised_queries,
                     root_frame=frame,
                 )
                 answer = cell(
@@ -1051,7 +1067,6 @@ class ScalarPolicyQueries:
                 projection_operands=cast("ProjectionOperands", fixed[_PROJECTION]),
             )
         answer = answers[self.root]
-        root = self.definitions[self.root]
         updates = {}
         if root.state_updates:
             fixed = arguments[self.root]
