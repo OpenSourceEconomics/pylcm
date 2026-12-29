@@ -5851,7 +5851,6 @@ def test_stage_labels_are_unique() -> None:
         )
 
 
-@pytest.mark.coverage(backends=("cpu",), precisions="both")
 def test_starts_are_feasible_if_a_composition_action_leads_to_a_later_stage() -> None:
     """`single_a` acts in one stage and may leave for `alone` in the next one.
 
