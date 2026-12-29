@@ -1099,6 +1099,45 @@ def test_savings_at_a_shared_jump_get_the_value_that_the_next_regime_pays(
     np.testing.assert_allclose(value, expected, atol=3e-3)
 
 
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("declared", [10.6, 10.7])
+@pytest.mark.parametrize("side", ["above", "below"])
+@pytest.mark.parametrize("cut", [10.5, 10.55])
+def test_a_jump_of_the_next_regime_below_a_declared_point_is_not_a_slope(
+    *, cut: float, side: _Side, declared: float
+) -> None:
+    """The first of two regimes declares a point just above a jump of the next one.
+
+    It does not declare that jump. The liquid grid has points at 10.5 and 10.7375.
+    """
+    size = 8.0
+    got = _value_of_young(
+        young=_deciding_regime(
+            resources=_resources_declaring_the_next_jump, solver=_NBEGM
+        ),
+        old=_deciding_regime(
+            resources=_budget(kinds=("jump",), sides=(side,)),
+            solver=_NBEGM,
+            noise=_NOISE,
+        ),
+        params={
+            "young": {"resources": {"limit": declared}},
+            "old": _params(cut=cut, size=size)["working"],
+        },
+    )
+    savings = np.unique(np.append(np.linspace(1.0, 26.0, 20_001), cut))
+    is_upper = savings >= cut if side == "above" else savings > cut
+    expected = _first_value(
+        cash=_liquid_nodes(start=1.0) + _INCOME,
+        savings=savings,
+        continuation=_last_value(cash=savings + _INCOME + size * is_upper),
+    )
+    # The read next to the declared point stays at the nearest point of the grid, so a
+    # value can be too low, but not too high.
+    assert np.max(got - expected) < 1e-3
+    assert np.min(got - expected) > -0.07
+
+
 def test_a_jump_of_the_next_regime_declared_in_this_regime_is_a_choice() -> None:
     """An NBEGM regime saves up to a jump of the next regime that its budget declares.
 

@@ -20,7 +20,8 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 - With the default `envelope_arithmetic="ordinary"`, `NBEGM` now takes the candidate with
   the largest value, and the first one if values are exactly equal. Values can differ by
-  rounding, and at an exact tie the policy can be the other candidate's.
+  rounding. At an exact tie the policy can be the other candidate's, and values of
+  earlier periods can then change within the interpolation error of the grids.
 - On the CPU, the choice can be wrong if two candidates differ by less than the smallest
   normal number (about 1e-38 in 32 bit). `envelope_arithmetic="certified"` still
   chooses exactly.
@@ -82,6 +83,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   the jump now get the value that the next regime has there, also if the first regime
   counts this point to the lower side of its own budget. Savings that end just below the
   jump keep their value if the grid point before is infeasible. Solve such models again.
+- **Values were much too high if the next regime has a jump that this regime does not
+  declare.** This concerns two `NBEGM` regimes in a row. If this jump lay within one grid
+  cell of liquid wealth next to a point that the first regime declares, `solve` read a
+  line through both sides of the jump. Without a warning, values were too high by any
+  amount. Solve such models again. Still declare each jump of the next regime in the
+  budget of the regime before.
 - With a discrete action and no state besides liquid wealth, `solve` stopped with an
   error about the shape of `next_liquid_grid` if the borrowing limit was a function and
   two such decisions followed each other. It now solves the model.
