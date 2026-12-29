@@ -44,6 +44,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `simulate` refused a path in `shock_paths` for a shock of `shocks=` if the agents start
   in a regime of a later stage. It now accepts the path.
 
+### `DCEGM` with a borrowing limit given as a function
+
+- **Some values were wrong.** This concerns `DCEGM` and `NEGM` regimes whose borrowing
+  limit is a function in `post_decision_lower_bound` and in which a transition
+  probability or a law of motion reads current liquid wealth. Between some points of the
+  liquid grid, the decision before read only the value of saving the minimum. Values were
+  too low, without a warning. They now agree with those of a limit given as a number up
+  to the interpolation error of the liquid grid. Solve such models again.
+
 ### `NBEGM` with a borrowing limit given as a function or a constraint with helpers
 
 - **Some values were wrong.** This concerns `NBEGM` regimes whose only state is liquid
@@ -55,10 +64,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   jump and a kink within about one grid cell of liquid wealth above it, saving exactly up
   to the jump got the value of the next grid point. Values were too high. Models without a
   kink next to a jump keep their values.
-- **Values were too low if two regimes in a row declare the same jump.** This concerns an
+- **Values were wrong if two regimes in a row declare the same jump.** This concerns an
   `NBEGM` regime whose only state is liquid wealth, followed by an `NBEGM` regime with a
   further state or a shock. Just above the jump, up to the next grid point, the first
-  regime read values that were partly from below the jump. Solve such models again.
+  regime read values that were partly from below the jump. Savings that lead exactly to
+  the jump now get the value that the next regime has there, also if the first regime
+  counts this point to the lower side of its own budget. Savings that end just below the
+  jump keep their value if the grid point before is infeasible. Solve such models again.
 - With a discrete action and no state besides liquid wealth, `solve` stopped with an
   error about the shape of `next_liquid_grid` if the borrowing limit was a function and
   two such decisions followed each other. It now solves the model.

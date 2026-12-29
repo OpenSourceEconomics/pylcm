@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "1b42338326cd14e1cea0d123aac948ee16699d91c05ac5b2b6b7678c3130f6c9",
+  "source_inventory_sha256": "73fd4f022f355af07ab86637328bb66578a590a5ae2d517288b756a0eec25618",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -46,7 +46,7 @@
     },
     {
       "path": "src/_lcm/egm/asset_row.py",
-      "sha256": "f49d601446d7b0f8aeef938ad4a5d348bfb751537592c5051ffd3b1163f7125c"
+      "sha256": "edf0568aad0a372b1d3b77c85ab092471fa4416e681b6d6ef2e504dfe2bb0479"
     },
     {
       "path": "src/_lcm/egm/budget.py",
@@ -106,7 +106,7 @@
     },
     {
       "path": "src/_lcm/egm/nbegm_step.py",
-      "sha256": "4a996fc688476ba92f8d7fb78c49e295111c546887b1a2ac94516c8257f64526"
+      "sha256": "3c393d40f226487b192ef68993112171a255842b24d0a6f3da7846b08be44e02"
     },
     {
       "path": "src/_lcm/egm/nested_floor.py",
@@ -602,7 +602,7 @@
     },
     {
       "path": "src/_lcm/solution/nbegm.py",
-      "sha256": "d0b3ded8441c5395c4303e03e976daa9f9e6f9964b9e1d78aef540ef4f5019a6"
+      "sha256": "855c5202f9b3a1b05216892495813bbace09e54f078e1218f98bf3ffe424c5d9"
     },
     {
       "path": "src/_lcm/solution/negm.py",

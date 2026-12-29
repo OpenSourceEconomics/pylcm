@@ -11879,12 +11879,11 @@ def _augment_liquid_with_jump_sides(
     order (liquid nodes first, then left-side points, then right-side
     points).
     """
+    above = next_liquid_above(jumps)
+    # Between two jumps that are neighbouring numbers lies only the lower jump itself.
+    above = jnp.where(jnp.isin(above, jumps), jumps, above)
     evaluation_points = jnp.concatenate(
-        [
-            liquid_grid,
-            -next_liquid_above(-jumps),
-            next_liquid_above(jumps),
-        ]
+        [liquid_grid, -next_liquid_above(-jumps), above]
     )
     published_abscissae = jnp.concatenate([liquid_grid, jumps, jumps])
     # The points of two close jumps can coincide; the published abscissae order them.

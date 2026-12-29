@@ -100,6 +100,7 @@ from lcm.typing import (
     FloatND,
     Int1D,
     IntND,
+    ScalarBool,
     ScalarFloat,
     ScalarInt,
 )
@@ -5573,43 +5574,34 @@ def _boundary_targeting_coh(
     so with cliffs close together it does not bridge the neighbouring jump.
     """
     reads: NBEGMChildReads = ()
-    limit_at = jnp.asarray(asset_limit, dtype=liquid_grid.dtype)
-    owns_limit = (side == "above") == (equality_owner == "otherwise")
-    if side == "below":
-        target = (
-            limit_at
-            if owns_limit
-            else jnp.nextafter(limit_at, jnp.asarray(-jnp.inf, dtype=limit_at.dtype))
-        )
-        if continuation_read is None:
-            value_at_target = _bounded_limit_below(
+    start = _start_of_upper_side(
+        grid=next_liquid_grid,
+        values=next_value,
+        limit=asset_limit,
+        equality_owner=equality_owner,
+    )
+    target = -next_liquid_above(-start) if side == "below" else start
+    if continuation_read is None:
+        if equality_owner == "when":
+            prev_limit = next_liquid_above(prev_limit)
+            next_limit = next_liquid_above(next_limit)
+        value_at_target = (
+            _bounded_limit_below(
                 grid=next_liquid_grid,
                 values=next_value,
-                limit=asset_limit,
+                limit=start,
                 prev_limit=prev_limit,
                 n=next_liquid_grid.shape[0],
-                owns_limit_node=owns_limit,
             )
-        else:
-            value_at_target = jnp.asarray(0.0, dtype=liquid_grid.dtype)
-    else:
-        target = (
-            limit_at
-            if owns_limit
-            else jnp.nextafter(limit_at, jnp.asarray(jnp.inf, dtype=limit_at.dtype))
-        )
-        if continuation_read is None:
-            value_at_target = _bounded_limit_above(
+            if side == "below"
+            else _bounded_limit_above(
                 grid=next_liquid_grid,
                 values=next_value,
-                limit=asset_limit,
+                limit=start,
                 next_limit=next_limit,
                 n=next_liquid_grid.shape[0],
-                owns_limit_node=owns_limit,
             )
-        else:
-            value_at_target = jnp.asarray(0.0, dtype=liquid_grid.dtype)
-    if continuation_read is None:
+        )
         # Below the first node a side limit is only the first node's value, while the
         # Euler candidates are read off the edge segment's line. A line that falls
         # across a jump between the first two nodes would exceed that value.
@@ -6049,14 +6041,12 @@ def _jump_aware_interp(
     """
     n = grid.shape[0]
     n_bp = breakpoints.shape[0]
-    above_owns = equality_owner == "otherwise"
     below_nodes: list[Float1D] = []
     below_values: list[Float1D] = []
     above_nodes: list[Float1D] = []
     above_values: list[Float1D] = []
     for j in range(n_bp):
         limit = breakpoints[j]
-        limit_at = jnp.asarray(limit, dtype=grid.dtype)
         # Bound each side's stencil to the interval between adjacent cliffs, so a
         # one-sided limit never extrapolates across a neighbouring jump.
         prev_limit, next_limit = _neighbouring_breakpoints(
@@ -6065,31 +6055,29 @@ def _jump_aware_interp(
             below=grid[0] - 1.0,
             above=grid[-1] + 1.0,
         )
+        if equality_owner == "when":
+            prev_limit = next_liquid_above(prev_limit)
+            next_limit = next_liquid_above(next_limit)
+        start = _start_of_upper_side(
+            grid=grid, values=values, limit=limit, equality_owner=equality_owner
+        )
         left_at = _bounded_limit_below(
             grid=grid,
             values=values,
-            limit=limit_at,
+            limit=start,
             prev_limit=prev_limit,
             n=n,
-            owns_limit_node=not above_owns,
         )
         right_at = _bounded_limit_above(
             grid=grid,
             values=values,
-            limit=limit_at,
+            limit=start,
             next_limit=next_limit,
             n=n,
-            owns_limit_node=above_owns,
         )
-        below = jnp.nextafter(limit_at, jnp.asarray(-jnp.inf, dtype=grid.dtype))
-        above = jnp.nextafter(limit_at, jnp.asarray(jnp.inf, dtype=grid.dtype))
-        if above_owns:
-            left_node, right_node = below, limit_at
-        else:
-            left_node, right_node = limit_at, above
-        below_nodes.append(left_node)
+        below_nodes.append(-next_liquid_above(-start))
         below_values.append(left_at)
-        above_nodes.append(right_node)
+        above_nodes.append(start)
         above_values.append(right_at)
     aug_grid = jnp.concatenate([grid, jnp.stack(below_nodes), jnp.stack(above_nodes)])
     aug_values = jnp.concatenate(
@@ -6735,43 +6723,34 @@ def _boundary_targeting_branch(
     cliffs close together it does not bridge the neighbouring jump.
     """
     reads: NBEGMChildReads = ()
-    limit_at = jnp.asarray(asset_limit, dtype=liquid_grid.dtype)
-    owns_limit = (side == "above") == (equality_owner == "otherwise")
-    if side == "below":
-        target = (
-            limit_at
-            if owns_limit
-            else jnp.nextafter(limit_at, jnp.asarray(-jnp.inf, dtype=limit_at.dtype))
-        )
-        if continuation_read is None:
-            value_at_target = _bounded_limit_below(
+    start = _start_of_upper_side(
+        grid=next_liquid_grid,
+        values=next_value,
+        limit=asset_limit,
+        equality_owner=equality_owner,
+    )
+    target = -next_liquid_above(-start) if side == "below" else start
+    if continuation_read is None:
+        if equality_owner == "when":
+            prev_limit = next_liquid_above(prev_limit)
+            next_limit = next_liquid_above(next_limit)
+        value_at_target = (
+            _bounded_limit_below(
                 grid=next_liquid_grid,
                 values=next_value,
-                limit=asset_limit,
+                limit=start,
                 prev_limit=prev_limit,
                 n=next_liquid_grid.shape[0],
-                owns_limit_node=owns_limit,
             )
-        else:
-            value_at_target = jnp.asarray(0.0, dtype=liquid_grid.dtype)
-    else:
-        target = (
-            limit_at
-            if owns_limit
-            else jnp.nextafter(limit_at, jnp.asarray(jnp.inf, dtype=limit_at.dtype))
-        )
-        if continuation_read is None:
-            value_at_target = _bounded_limit_above(
+            if side == "below"
+            else _bounded_limit_above(
                 grid=next_liquid_grid,
                 values=next_value,
-                limit=asset_limit,
+                limit=start,
                 next_limit=next_limit,
                 n=next_liquid_grid.shape[0],
-                owns_limit_node=owns_limit,
             )
-        else:
-            value_at_target = jnp.asarray(0.0, dtype=liquid_grid.dtype)
-    if continuation_read is None:
+        )
         # Below the first node a side limit is only the first node's value, while the
         # Euler candidates are read off the edge segment's line. A line that falls
         # across a jump between the first two nodes would exceed that value.
@@ -6847,32 +6826,25 @@ def _kink_aware_interp(
     Below the first node the read continues the edge segment (`_read_below_grid`).
     """
     n = grid.shape[0]
-    owner_is_when = equality_owner == "when"
+    start = _start_of_upper_side(
+        grid=grid, values=values, limit=limit, equality_owner=equality_owner
+    )
     left_at_limit = _bounded_limit_below(
         grid=grid,
         values=values,
-        limit=limit,
+        limit=start,
         prev_limit=None,
         n=n,
-        owns_limit_node=owner_is_when,
     )
     right_at_limit = _bounded_limit_above(
         grid=grid,
         values=values,
-        limit=limit,
+        limit=start,
         next_limit=None,
         n=n,
-        owns_limit_node=not owner_is_when,
     )
 
-    limit_at = jnp.asarray(limit, dtype=grid.dtype)
-    below = jnp.nextafter(limit_at, jnp.asarray(-jnp.inf, dtype=grid.dtype))
-    above = jnp.nextafter(limit_at, jnp.asarray(jnp.inf, dtype=grid.dtype))
-    if equality_owner == "otherwise":
-        left_node, right_node = below, limit_at
-    else:
-        left_node, right_node = limit_at, above
-    aug_grid = jnp.concatenate([grid, jnp.stack([left_node, right_node])])
+    aug_grid = jnp.concatenate([grid, jnp.stack([-next_liquid_above(-start), start])])
     aug_values = jnp.concatenate([values, jnp.stack([left_at_limit, right_at_limit])])
     order = jnp.argsort(aug_grid)
     below, _slope = _read_below_grid(
@@ -6925,6 +6897,59 @@ def _extrapolate(
     return v1 + slope * (target - g1)
 
 
+class _StoredSides(NamedTuple):
+    """The two values a row stores at one jump of the regime it belongs to."""
+
+    exist: ScalarBool
+    """Whether the row stores two different values at the jump."""
+    below: ScalarFloat
+    """The value just below the jump."""
+    above: ScalarFloat
+    """The value at the jump and just above it."""
+
+
+def _stored_sides(
+    *, grid: Float1D, values: Float1D, limit: ScalarFloat
+) -> _StoredSides:
+    """Find the two values that a row stores at `limit`.
+
+    The row of a regime with a jump repeats the first point of the upper side: first
+    with the value just below, last with the value at this point. Copies of a node that
+    only fill up a row have equal values and are no jump.
+    """
+    n = grid.shape[0]
+    first = jnp.clip(jnp.sum(grid < limit), 0, n - 1).astype(jnp.int32)
+    last = jnp.clip(jnp.sum(grid <= limit) - 1, 0, n - 1).astype(jnp.int32)
+    return _StoredSides(
+        exist=(first < last) & (values[first] != values[last]),
+        below=values[first],
+        above=values[last],
+    )
+
+
+def _start_of_upper_side(
+    *,
+    grid: Float1D,
+    values: Float1D,
+    limit: ScalarFloat,
+    equality_owner: EqualityOwner,
+) -> ScalarFloat:
+    """Return the first point above a jump that the continuation row knows.
+
+    It is `limit` if equality belongs to the upper side, and the next number otherwise.
+    But the regime that reads the row decides only about its own budget. If the row
+    stores a jump at `limit`, `limit` is the first point above that jump.
+    """
+    limit = jnp.asarray(limit, dtype=grid.dtype)
+    if equality_owner == "otherwise":
+        return limit
+    return jnp.where(
+        _stored_sides(grid=grid, values=values, limit=limit).exist,
+        limit,
+        next_liquid_above(limit),
+    )
+
+
 def _bounded_limit_below(
     *,
     grid: Float1D,
@@ -6932,7 +6957,6 @@ def _bounded_limit_below(
     limit: ScalarFloat,
     prev_limit: ScalarFloat | None,
     n: int,
-    owns_limit_node: bool = False,
 ) -> ScalarFloat:
     """One-sided limit approaching `limit` from below, using only nodes of the
     interval from `prev_limit` to `limit` so the stencil never crosses a cliff.
@@ -6947,27 +6971,28 @@ def _bounded_limit_below(
     always a value from below the cliff even though the grid samples the
     branch's own interval nowhere. Refine the liquid grid to resolve it.
 
-    `owns_limit_node` says whether a node landing exactly on `limit` carries
-    this side's value; it does when this side owns equality at the boundary. A node
-    on `prev_limit` then belongs to the interval below, and to this one otherwise.
+    `limit` and `prev_limit` are the first points of their upper sides
+    (`_start_of_upper_side`), so a node on `prev_limit` belongs to this interval and one
+    on `limit` does not. A row that stores both values at `limit` needs no stencil.
     """
-    last_below = jnp.sum(grid <= limit if owns_limit_node else grid < limit) - 1
-    if prev_limit is None:
-        floor = 0
-    else:
-        floor = jnp.sum(grid <= prev_limit if owns_limit_node else grid < prev_limit)
+    last_below = jnp.sum(grid < limit) - 1
+    floor = 0 if prev_limit is None else jnp.sum(grid < prev_limit)
     hi = jnp.clip(last_below, 0, n - 1).astype(jnp.int32)
     # The row of a regime with jumps can repeat a node; two equal nodes have no slope.
-    # Of a pair on the limit itself, the first holds the value from below.
+    # A node on the last number below the limit has the value itself.
     previous = jnp.sum(grid < grid[hi]) - 1
-    hi = jnp.where(grid[hi] == limit, previous + 1, hi).astype(jnp.int32)
     lo = jnp.clip(jnp.maximum(previous, floor), 0, n - 1).astype(jnp.int32)
     lo = jnp.minimum(lo, hi)
-    return jnp.where(
-        (grid[lo] == grid[hi]) | jnp.isneginf(values[lo]) | jnp.isneginf(values[hi]),
+    from_stencil = jnp.where(
+        (grid[lo] == grid[hi])
+        | (next_liquid_above(grid[hi]) == limit)
+        | jnp.isneginf(values[lo])
+        | jnp.isneginf(values[hi]),
         values[hi],
         _extrapolate(grid=grid, values=values, lower=lo, upper=hi, target=limit),
     )
+    stored = _stored_sides(grid=grid, values=values, limit=limit)
+    return jnp.where(stored.exist, stored.below, from_stencil)
 
 
 def _bounded_limit_above(
@@ -6977,7 +7002,6 @@ def _bounded_limit_above(
     limit: ScalarFloat,
     next_limit: ScalarFloat | None,
     n: int,
-    owns_limit_node: bool = False,
 ) -> ScalarFloat:
     """One-sided limit approaching `limit` from above, using only nodes of the
     interval from `limit` to `next_limit` so the stencil never crosses a cliff.
@@ -6992,28 +7016,24 @@ def _bounded_limit_above(
     always a value from above the cliff even though the grid samples the
     branch's own interval nowhere. Refine the liquid grid to resolve it.
 
-    `owns_limit_node` says whether a node landing exactly on `limit` carries
-    this side's value; it does when this side owns equality at the boundary. A node
-    on `next_limit` then belongs to the interval above, and to this one otherwise.
+    `limit` and `next_limit` are the first points of their upper sides
+    (`_start_of_upper_side`), so a node on `limit` belongs to this interval and one on
+    `next_limit` does not. A row that stores both values at `limit` needs no stencil.
     """
-    first_above = jnp.sum(grid < limit if owns_limit_node else grid <= limit)
-    if next_limit is None:
-        ceil = n - 1
-    else:
-        in_interval = grid < next_limit if owns_limit_node else grid <= next_limit
-        ceil = jnp.sum(in_interval) - 1
+    first_above = jnp.sum(grid < limit)
+    ceil = n - 1 if next_limit is None else jnp.sum(grid < next_limit) - 1
     lo = jnp.clip(first_above, 0, n - 1).astype(jnp.int32)
     # The row of a regime with jumps can repeat a node; two equal nodes have no slope.
-    # Of a pair on the limit itself, the last holds the value from above.
     following = jnp.sum(grid <= grid[lo])
-    lo = jnp.where(grid[lo] == limit, following - 1, lo).astype(jnp.int32)
     hi = jnp.clip(jnp.minimum(following, ceil), 0, n - 1).astype(jnp.int32)
     hi = jnp.maximum(hi, lo)
-    return jnp.where(
+    from_stencil = jnp.where(
         (grid[lo] == grid[hi]) | jnp.isneginf(values[lo]) | jnp.isneginf(values[hi]),
         values[lo],
         _extrapolate(grid=grid, values=values, lower=lo, upper=hi, target=limit),
     )
+    stored = _stored_sides(grid=grid, values=values, limit=limit)
+    return jnp.where(stored.exist, stored.above, from_stencil)
 
 
 def _degenerate_inversion(*, marginal: Float1D, consumption: Float1D) -> BoolND:
