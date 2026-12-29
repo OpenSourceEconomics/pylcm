@@ -1272,7 +1272,8 @@ class InformationQueryCell:
     fixed: QueryArguments
     projection_operands: ProjectionOperands
     information_arguments: frozendict[QueryKey, QueryArguments]
-    realised_root: str | None = None
+    realised_queries: frozenset[QueryKey] = frozenset()
+    """The acting root and its own fixed-weight policies, each with one draw."""
     root_frame: CurrentIIDDrawFrame | None = None
     row_batch: int = _ROW_BATCH
     """Support rows evaluated together per step."""
@@ -1288,6 +1289,8 @@ class InformationQueryCell:
     outside: OutsideTable | None = None
     """The table a stored outside read gathers its value from, instead of
     evaluating its destination's problem; None for every other query."""
+    own_observed: frozenset[ShockName] = frozenset()
+    """The reader's information for a table of its own problem at each weight."""
 
     def __post_init__(self) -> None:
         """Refuse kept groups on a query whose rows are not its plan's product.
@@ -1311,13 +1314,13 @@ class InformationQueryCell:
     def _size(self, *, name: str, node: QueryNode) -> int:
         return (
             1
-            if name == self.realised_root
+            if name in self.realised_queries
             else support_size(node=node, period=node.read.period)
         )
 
     def _pinned(self, *, name: str) -> tuple[IntND, IntND] | None:
         """The representatives of `name`'s rows and the gather spreading them."""
-        if name == self.realised_root:
+        if name in self.realised_queries:
             return None
         return pinned_support(name=name, definitions=self.definitions)
 
@@ -1330,7 +1333,7 @@ class InformationQueryCell:
         self, *, name: str, ancestor: str
     ) -> tuple[np.ndarray, np.ndarray] | None:
         """Classes of `ancestor`'s row positions that query `name` reads alike."""
-        if ancestor == self.realised_root:
+        if ancestor in self.realised_queries:
             return None
         return ancestor_classes(
             name=name, ancestor=ancestor, definitions=self.definitions
@@ -1417,7 +1420,7 @@ class InformationQueryCell:
         own rows are their whole product in declared order and fit one step; else
         `None`.
 
-        Drawn rows, observation axes and the realised root are not such a product.
+        Drawn rows, observation axes and realised queries are not such a product.
         A group whose unavailable nodes collapse into one (`QueryNode.available_nodes`)
         counts its available nodes and that one.
         """
@@ -1427,7 +1430,7 @@ class InformationQueryCell:
             or len(plan.bindings) < 2  # noqa: PLR2004 - one group is already one map
             or self.node.sample is not None
             or self.node.observation_sources
-            or self.name == self.realised_root
+            or self.name in self.realised_queries
         ):
             return None
         indices = np.asarray(plan.indices)
@@ -1477,7 +1480,7 @@ class InformationQueryCell:
         # A stored read computes nothing per entry that a group could share.
         split = (
             None
-            if name == self.realised_root or self.outside is not None
+            if name in self.realised_queries or self.outside is not None
             else continuation_members(
                 name=self.name, ancestor=name, rows=rows, definitions=self.definitions
             )
@@ -1663,10 +1666,10 @@ class InformationQueryCell:
         or draw selects, and for each observed group the producer's node it meets.
         A group the frame copies from its caller is named by the frame's own row
         index, which need not be the node of the caller's values it holds. A
-        realised root holds realised shocks, not nodes, and names none.
+        realised query holds physical shocks and names no nodes.
         """
         node = self.definitions[key]
-        if key == self.realised_root:
+        if key in self.realised_queries:
             if self.root_frame is None:
                 raise ValueError(
                     "A realised policy query needs its original physical frame."
@@ -2230,7 +2233,7 @@ class InformationQueryCell:
         The table holds no participation, which reads the row's composition action
         payoffs; the cell adds it at each row.
         """
-        if self.name == self.realised_root:
+        if self.name in self.realised_queries:
             return None
         classes = own_stay_classes(name=self.name, definitions=self.definitions)
         if classes is None:
@@ -2354,7 +2357,11 @@ class InformationQueryCell:
                     {
                         name: (
                             answer[0][index],
-                            jnp.asarray(-1, jnp.int32),
+                            # A realised weight read has exactly one own row.
+                            # Carry its choice along with its member values.
+                            answer[1][index][0]
+                            if self.node.inputs[name] in self.realised_queries
+                            else jnp.asarray(-1, jnp.int32),
                             answer[2][index],
                             answer[3],
                             answer[4],
@@ -2465,9 +2472,25 @@ class InformationQueryCell:
         plan = cast("CurrentIIDPlan", _plan(node=self.node))
         values, actions, support, valid, landings = answers
         rows = _kept_rows(plan=plan, kept=self.kept)
+        columns = _factor_layout(plan=plan, pinned=self.kept)
+        conditional = factors
+        if self.own_observed:
+            # The reader fixes observed categories. As in
+            # CurrentIIDPlan.realise_information_nodes, only the first copy
+            # carries mass. Keep every quadrature and unobserved factor.
+            for (_, binding, _), (axes, _) in zip(plan.bindings, columns, strict=True):
+                names = tuple(
+                    name
+                    for name, law in _ordered_laws(group=binding.group)
+                    if isinstance(law, Discrete)
+                )
+                for axis, name in zip(axes[1:], names, strict=True):
+                    if name in self.own_observed:
+                        first = (frame.physical[name] == 0).astype(factors.dtype)
+                        conditional = conditional.at[int(axis)].set(first)
         weights, copies = representative_factors(
-            factors=factors,
-            columns=_factor_layout(plan=plan, pinned=self.kept),
+            factors=conditional,
+            columns=columns,
             representatives=jnp.asarray(rows.ravel(), jnp.int32),
         )
         at = jnp.asarray(rows, jnp.int32)

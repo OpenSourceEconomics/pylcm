@@ -216,6 +216,7 @@ def own_value_read(
         groups=groups,
         origins=(reader,) * len(groups),
         fixed_state=fixed_state,
+        own_observed=node.read.price_information,
     )
 
 
@@ -269,6 +270,7 @@ def outside_value_program(
         key=key,
         definitions=definitions,
         kept=kept,
+        own_observed=read.own_observed,
         width=width,
         row_batch=row_batch,
         cells=tuple(
@@ -410,6 +412,8 @@ class OutsideValueTable:
     """Support rows evaluated together in each of those cells."""
     cells: tuple[int, ...]
     """Grid cells along each state axis, in grid order."""
+    own_observed: frozenset[ShockName] = frozenset()
+    """The reader's observations for its own problem. Empty for other tables."""
 
     def shapes(self) -> tuple[tuple[int, ...], tuple[int, ...]]:
         """The shapes of the values and of the support.
@@ -477,6 +481,7 @@ class OutsideValueTable:
                     information_arguments=frozendict({}),
                     row_batch=self.row_batch,
                     kept=self.kept,
+                    own_observed=self.own_observed,
                 )(live=live, source=point, dependencies=frozendict({}))
                 if information
                 else _query_cell(

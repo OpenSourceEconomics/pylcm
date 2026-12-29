@@ -102,7 +102,7 @@ class CompositionSimulationPlan:
 
     @property
     def final_actors(self) -> tuple[RegimeName, ...]:
-        """Direct composition-action destinations of the original Full choice."""
+        """Direct destinations that act at the current step."""
         if self.full is None:
             return ()
         definitions = self.full.definitions
@@ -111,7 +111,20 @@ class CompositionSimulationPlan:
             tuple(
                 definitions[query].read.target
                 for _, _, query in root.composition_routes
+                if definitions[query].landing is None
             )
+        )
+
+    @property
+    def later_landings(self) -> tuple[tuple[int, RegimeName], ...]:
+        """Direct destinations deciding at their own later occurrence."""
+        if self.full is None:
+            return ()
+        definitions = self.full.definitions
+        return tuple(
+            (step, definitions[query].read.target)
+            for _, _, query in definitions[self.full.root].composition_routes
+            if (step := definitions[query].landing) is not None
         )
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> Self:

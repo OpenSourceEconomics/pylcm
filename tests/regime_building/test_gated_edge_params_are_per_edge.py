@@ -43,6 +43,7 @@ from lcm.typing import (
     BoolND,
     ContinuousState,
     DiscreteAction,
+    DiscreteState,
     FloatND,
     FunctionName,
     RegimeName,
@@ -491,3 +492,68 @@ def test_a_law_or_aggregator_reads_only_states_of_its_own_regime(
     template = _plain_model(reader=reader, has_health=True).get_params_template()
     assert "health" not in flatten_to_qnames(template)
     assert not any(name.endswith("__health") for name in flatten_to_qnames(template))
+
+
+@categorical(ordered=False)
+class RegimeIdPair:
+    a: ScalarInt
+    b: ScalarInt
+
+
+def _mean_reading_code(*, health_code: DiscreteState) -> FloatND:
+    return 1.0 + health_code
+
+
+def _utility_of_discrete_health(*, health: DiscreteState) -> FloatND:
+    return 1.0 * health
+
+
+def _utility_of_corr(*, corr: ContinuousState) -> FloatND:
+    return corr
+
+
+def _pair_model(*, a: Regime, b: Regime, luck: ShockGroup) -> Model:
+    return Model(
+        n_periods=1,
+        regimes={"a": a, "b": b},
+        shocks={"luck": luck},
+        regime_id_class=RegimeIdPair,
+        initial_nodes=InitialNodes(by_period={0: ("a", "b")}),
+        edges={},
+    )
+
+
+def test_a_shock_law_reading_the_code_of_another_regimes_state_is_refused() -> None:
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"'luck' in regime 'a' reads 'health_code', the code of 'health'.*'b'",
+    ):
+        _pair_model(
+            a=Regime(functions={"utility": _utility_of_shock}, shocks=("luck",)),
+            b=Regime(
+                states={"health": DiscreteGrid(values=jnp.array([10, 20]))},
+                functions={"utility": _utility_of_discrete_health},
+            ),
+            luck=ShockGroup(
+                shocks={"eps": Normal(mu=_mean_reading_code, sigma=1.0)},
+                nodes=Product(eps=GaussHermite(2)),
+            ),
+        )
+
+
+def test_the_correlation_parameter_of_a_shock_group_may_share_a_states_name() -> None:
+    """The matrix `corr` belongs to the group; no function reads a foreign `corr`."""
+    model = _pair_model(
+        a=Regime(functions={"utility": _utility_of_shock}, shocks=("luck",)),
+        b=Regime(states={"corr": BONUS_GRID}, functions={"utility": _utility_of_corr}),
+        luck=ShockGroup(
+            shocks={
+                "eps": Normal(mu=0.0, sigma=1.0),
+                "nu": Normal(mu=0.0, sigma=1.0),
+            },
+            order=("eps", "nu"),
+            nodes=Product(eps=GaussHermite(2), nu=GaussHermite(2)),
+            correlation=None,
+        ),
+    )
+    assert model.get_params_template()["luck"] == {"corr": "array"}

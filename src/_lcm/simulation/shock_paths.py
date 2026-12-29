@@ -2,7 +2,6 @@
 
 import dataclasses
 import functools
-from collections import defaultdict
 
 import jax
 import jax.numpy as jnp
@@ -549,32 +548,36 @@ def _agent_occupancy(
         initial_regime = names.get(regime_id)
         if initial_regime is None or initial_regime not in regimes:
             continue
-        future: defaultdict[int, set[RegimeName]] = defaultdict(set)
-        future[start].add(initial_regime)
+        pending = frozenset(((start, initial_regime),))
         for step in range(start, n_steps):
-            current = future.pop(step, set())
+            current = frozenset(name for when, name in pending if when == step)
             for name in current:
                 occupancy[name][rows, step] = True
             if step + 1 < n_steps:
-                actors = current | {
-                    target
-                    for source in current
+                plans = tuple(
+                    plan
+                    for source in in_message_order(current)
                     if (
                         plan := regimes[source].simulation.composition_queries.get(step)
                     )
                     is not None
-                    for target in plan.final_actors
-                }
-                for source in actors:
-                    simulation = regimes[source].simulation
-                    if step not in simulation.feasibility_pools_by_period:
-                        continue
-                    for target in simulation.reachability.targets(
-                        step=step, source=source
-                    ):
-                        future[landing_step(ages=ages, step=step, target=target)].add(
-                            target
+                )
+                actors = current | frozenset(
+                    target for plan in plans for target in plan.final_actors
+                )
+                pending = (
+                    frozenset(pair for pair in pending if pair[0] > step)
+                    | frozenset(pair for plan in plans for pair in plan.later_landings)
+                    | frozenset(
+                        (landing_step(ages=ages, step=step, target=target), target)
+                        for source in actors
+                        for simulation in (regimes[source].simulation,)
+                        if step in simulation.feasibility_pools_by_period
+                        for target in simulation.reachability.targets(
+                            step=step, source=source
                         )
+                    )
+                )
     return frozendict(occupancy), starts
 
 
