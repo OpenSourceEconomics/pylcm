@@ -2269,7 +2269,12 @@ def _prepare_nbegm_query_models(
                 # With liquid as the only state the rows hold both sides of each jump,
                 # whatever `jump_read` says.
                 publishes_jumps=solver.jump_read == "one_sided"
-                or not (state_names or processor.post_decision_shocks.get(name)),
+                or not (
+                    state_names
+                    or _solve_reads_a_post_decision_shock(
+                        processor=processor, name=name, functions=phase.functions
+                    )
+                ),
             )
         )
         interval_ids = tuple(range(len(recipe.source_identity) + 1))
@@ -2425,6 +2430,27 @@ def _with_nbegm_nested_role_models(
             functions_by_period=functions_by_period,
         )
     return model
+
+
+def _solve_reads_a_post_decision_shock(
+    *,
+    processor: _CanonicalRegimeBuilder,
+    name: RegimeName,
+    functions: frozendict[FunctionName, UserFunction],
+) -> bool:
+    """Whether a law of the solve, not only of the simulation, reads such a shock."""
+    transitions = processor.solve_nested_transitions[name]
+    laws = tuple(
+        cast("UserFunction", transitions[target][law_name])
+        for target in in_message_order(transitions)
+        for law_name in in_message_order(transitions[target])
+        if law_name != "next_regime"
+    )
+    reads = _names_read_by(roots=laws, functions=functions)
+    return any(
+        f"next_{shock}" in reads
+        for shock in processor.post_decision_shocks.get(name, frozendict())
+    )
 
 
 def _nbegm_query_row_state_names(

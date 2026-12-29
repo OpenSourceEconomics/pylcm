@@ -7933,12 +7933,22 @@ def _cliff_savings_targets(
     A local draw the liquid law reads contributes one target set per node.
     """
     read = continuation_plan.child_reads[regime_name]
-    if child_carry.breakpoints is None:
+    breakpoints = child_carry.breakpoints
+    if child_carry.query_data is not None:
+        breakpoints = _jump_positions(
+            carry=child_carry,
+            n_ride_axes=sum(
+                name not in statics.co_map_state_names
+                for name in read.discrete_state_names
+            )
+            + len(read.passive_state_names),
+        )
+    if breakpoints is None:
         return jnp.zeros((0,), dtype=dtype)
     targets_for_pool = functools.partial(
         _cliff_targets_for_pool,
         read=read,
-        breakpoints=child_carry.breakpoints,
+        breakpoints=breakpoints,
         jump_states=_jump_breakpoint_states(statics=statics),
         co_map_state_names=frozenset(statics.co_map_state_names),
         post_decision_name=continuation_plan.post_decision_name,
@@ -10121,9 +10131,17 @@ def _nbegm_cell_publication_grid(
             dtype=dtype,
         )
         jumps = jnp.stack([breakpoints[p] for p in jump_positions])
-        query_grid, endog_row, unsort = _augment_liquid_with_jump_sides(
-            liquid_grid=liquid, jumps=jumps
-        )
+        if binder.query_model is None:
+            query_grid, endog_row, unsort = _augment_liquid_with_jump_sides(
+                liquid_grid=liquid, jumps=jumps
+            )
+        else:
+            # The period before reads conditional rows at the coordinates they were
+            # solved at, so the jump itself has to be one of them.
+            query_grid, unsort = _augment_liquid_for_jumps(
+                liquid=liquid, cuts=jumps, kinds=("jump",) * len(jump_positions)
+            )
+            endog_row = query_grid
         published_boundaries = jumps
     elif binder.feasibility_constraints:
         cell_breakpoints, _jump_positions = _nbegm_cell_breakpoints(
@@ -12719,7 +12737,7 @@ class _NBEGMActionEligibility:
 
     params: EconFunctionKwargs
     """The current source's already qualified fixed inputs."""
-    binding: frozendict[ActionName, int]
+    binding: frozendict[ActionName, IntND]
     """One immutable product of the actual discrete action codes."""
     liquid_name: StateName
     """The source's declared physical liquid role."""
@@ -12848,7 +12866,12 @@ class _NBEGMOwnedSingleAxisCore:
         for binding in self.action_bindings:
             eligible = _NBEGMActionEligibility(
                 params=frozendict(params),
-                binding=binding,
+                binding=frozendict(
+                    {
+                        name: jnp.asarray(binding[name], dtype=jnp.int32)
+                        for name in self.action_names
+                    }
+                ),
                 liquid_name=self.liquid_name,
                 resources=self.resources,
                 resource_names=resource_names,

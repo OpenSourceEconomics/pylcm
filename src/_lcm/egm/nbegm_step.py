@@ -4703,7 +4703,8 @@ def nbegm_unified_step_savings(
                 savings=saving[0],
                 floor_used=savings_grid[0],
                 liquid_grid=liquid_grid,
-                breakpoints=breakpoints,
+                # Only a jump separates two nodes; the value has no gap at a kink.
+                breakpoints=jnp.stack([breakpoints[p] for p in jump_positions]),
                 corner_continuation=jnp.broadcast_to(cont_value[0], coh_slopes.shape),
             ),
         )
@@ -5352,9 +5353,10 @@ def nbegm_unified_step(
         for jump_idx in jump_positions:
             cliff = breakpoints[jump_idx]
             # Bound each one-sided continuation read to the segment between this
-            # cliff and its neighbour, so close cliffs don't bridge.
+            # cliff and its neighbour, so close cliffs don't bridge. A kink
+            # is no cliff: the value has no gap there.
             prev_limit, next_limit = _neighbouring_breakpoints(
-                breakpoints=breakpoints,
+                breakpoints=jump_breakpoints,
                 cut=cliff,
                 below=liquid_grid[0] - 1.0,
                 above=liquid_grid[-1] + 1.0,
@@ -5438,7 +5440,8 @@ def nbegm_unified_step(
                 savings=saving,
                 floor_used=savings_grid[0],
                 liquid_grid=liquid_grid,
-                breakpoints=breakpoints,
+                # Only a jump separates two nodes; the value has no gap at a kink.
+                breakpoints=jump_breakpoints if jump_positions else breakpoints,
                 corner_continuation=jnp.broadcast_to(value_next[0], coh_slopes.shape),
             ),
         ), reads
