@@ -171,3 +171,17 @@ def test_the_points_beside_neighbouring_jumps_stay_on_their_side() -> None:
     np.testing.assert_array_equal(
         published, jnp.stack([9.0, lower, lower, lower, upper, upper, 12.0])
     )
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+def test_a_stored_jump_next_to_the_limit_is_not_a_slope() -> None:
+    """The stencil does not cross a jump that only the row knows."""
+    grid = jnp.asarray([1.0, 2.0, 2.0, 3.0])
+    values = jnp.asarray([1.0, 2.0, 7.0, 8.0])
+    below = _bounded_limit_below(
+        grid=grid, values=values, limit=jnp.asarray(2.5), prev_limit=None, n=4
+    )
+    above = _bounded_limit_above(
+        grid=grid, values=values, limit=jnp.asarray(1.5), next_limit=None, n=4
+    )
+    assert (float(below), float(above)) == (7.0, 2.0)
