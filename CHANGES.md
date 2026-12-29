@@ -2318,10 +2318,8 @@ unchanged. The solvers keep the derivative rules they use themselves.
 ### MSS upper envelope removed
 
 - `MSSEnvelope` is no longer part of `lcm.solvers`: a timing study found it dominated
-  by `ExactEnvelope`. Select `ExactEnvelope` (the default), `FUESEnvelope`,
-  `RFCEnvelope` or `LTMEnvelope` instead. An interface for envelopes maintained outside
-  pylcm is planned in
-  [issue #632](https://github.com/OpenSourceEconomics/pylcm/issues/632).
+  by `ExactEnvelope`. Select `SegmentEnvelope` (the default), `ExactEnvelope`,
+  `FUESEnvelope`, `RFCEnvelope` or `LTMEnvelope` instead.
 
 ### Native current-IID EGM route removed
 
