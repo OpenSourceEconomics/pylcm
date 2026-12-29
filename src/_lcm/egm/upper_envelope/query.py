@@ -21,8 +21,11 @@ query in certified mode: every partition resolves the same ownership. The levels
 those reads publish are formed by kernels the backend vectorizes per compiled
 block width, so two partitions can name one level with adjacent bit patterns.
 
-The ordinary mode remains a dense working-format interpolation and maximum. It
-is cheaper, but it carries no exact ownership guarantee.
+The ordinary mode is a dense working-format interpolation and maximum: the largest
+read wins, and an exact tie goes to the first candidate in the order the links are
+folded. It is cheaper, but it carries no exact ownership guarantee. On a backend that
+flushes subnormals (XLA:CPU), a read whose exact result lies below the smallest normal
+number is zero.
 """
 
 import functools
@@ -45,10 +48,6 @@ from _lcm.egm.upper_envelope._exact_affine.ffi import (
 from _lcm.egm.upper_envelope.certified_sign import (
     backend_flushes_subnormals,
     is_subnormal,
-)
-from _lcm.egm.upper_envelope.double_double import (
-    dd_from_difference,
-    dd_quotient,
 )
 from lcm.typing import BoolND, Float1D, FloatND, IntND
 
@@ -141,7 +140,8 @@ class _SegmentLinks(NamedTuple):
     right_marginal: Float1D
     live: BoolND
     stable_index: IntND
-    """Global stored-link identity used only as the final total-order field."""
+    """Global stored-link identity: names the owner, and settles the certified order's
+    final tie."""
 
 
 class _LinkRows(NamedTuple):
@@ -567,10 +567,11 @@ def envelope_at_query(
               exact slope, and stable segment index. It performs three exact reads
               only after the winner is known and publishes all channels together.
             - `"ordinary"` reads each link in the working format and takes the
-              largest. It decides every bracketed query — there is no certificate
-              to abstain on — and costs roughly an order of magnitude less per
-              read. Adequate where candidate values are separated by much more
-              than the format's resolution at their own magnitude.
+              largest, the first stored link on an exact tie. It decides every
+              bracketed query — there is no certificate to abstain on — and costs
+              roughly an order of magnitude less per read. Adequate where candidate
+              values are separated by much more than the format's resolution at their
+              own magnitude.
             The choice is made when the function is traced, so `"ordinary"`
             emits none of the error-free transforms rather than masking them.
             Implemented for the dense reduction only.
@@ -694,152 +695,6 @@ def _subnormal_operand_present(*, row: tuple[Float1D, ...], query: FloatND) -> B
     return in_row | is_subnormal(query)
 
 
-def _as_link_rows(column: FloatND | BoolND) -> FloatND | BoolND:
-    """Shape a link column as rows against the queries: one shared row, or per query."""
-    return column if column.ndim == 2 else column.reshape(1, -1)  # noqa: PLR2004
-
-
-def _derived_subnormal_possible(
-    *,
-    links: _SegmentLinks | _LinkRows,
-    query: FloatND,
-    associated_channels: tuple[tuple[FloatND, FloatND], ...] = (),
-) -> BoolND:
-    """Report, per query, where the read's own result lands below the range.
-
-    Every stored operand can be normal and the exact result still be a positive
-    subnormal: a link from `0` to a value near the top of the range, read close
-    to its zero endpoint, weights the far value by a ratio small enough to carry
-    the product out of the normal range. A backend that flushes hands back a
-    finite zero — neither the represented value nor an abstention, which is the
-    one outcome the contract forbids in all three channels at once.
-
-    The predicate is on the **result**, not on the terms that build it. A term of
-    the read is routinely subnormal while the result is an ordinary number the
-    format holds exactly: reading a link whose two values agree weights one of
-    them by a vanishing ratio, and the other by a ratio of essentially one, so
-    the sum is that second value. Refusing there would withhold an answer the
-    arithmetic reached correctly, and no bound over the terms can tell the two
-    situations apart, because in both of them a term is subnormal.
-
-    Two facts make the result's magnitude cheap to decide exactly:
-
-    - The two ratios sum to one, so the endpoint nearer the query carries a ratio
-      of at least a half and contributes at least half its own value. The result
-      can therefore be subnormal only where that near value is exactly zero, and
-      then the result *is* the far term.
-    - `_subnormal_operand_present` has already refused every row carrying a
-      subnormal stored operand, so each endpoint value reaching here is zero or
-      normal — there is no third case for "exactly zero" to hide.
-
-    So the question reduces to whether `|far| * |query - near| / |span|` is
-    subnormal, which is settled from the three exponents rather than by forming
-    the quantity: on a backend that flushes, forming it is precisely what
-    destroys the answer being asked for.
-
-    Evaluated per link, over every live link that brackets the query. Ownership
-    is not consulted and does not need to be: a link whose near value is nonzero
-    publishes a normal result whether or not it wins.
-
-    A link whose span, distance or far value is not finite is left alone. The
-    result there is not a flushed magnitude but an ordinary infinity or NaN,
-    which the caller can already see.
-    """
-    dtype = links.left_grid.dtype
-    query_arr = jnp.asarray(query)
-    if not backend_flushes_subnormals(dtype):
-        return jnp.zeros_like(query_arr, dtype=bool)
-
-    flat = query_arr.reshape(-1, 1)
-    left_grid = _as_link_rows(links.left_grid)
-    right_grid = _as_link_rows(links.right_grid)
-    span = right_grid - left_grid
-
-    to_left = jnp.abs(flat - left_grid)
-    to_right = jnp.abs(right_grid - flat)
-    left_is_near = to_left <= to_right
-    distance_to_near = jnp.minimum(to_left, to_right)
-
-    brackets = (
-        _as_link_rows(links.live)
-        & (span != 0.0)
-        & (jnp.minimum(left_grid, right_grid) <= flat)
-        & (flat <= jnp.maximum(left_grid, right_grid))
-    )
-    readable = (
-        jnp.isfinite(span) & jnp.isfinite(distance_to_near) & (distance_to_near > 0.0)
-    )
-
-    channels = (
-        (links.left_value, links.right_value),
-        (links.left_policy, links.right_policy),
-        (links.left_marginal, links.right_marginal),
-        *associated_channels,
-    )
-    refused = jnp.zeros_like(brackets)
-    for left_channel, right_channel in channels:
-        left_c = _as_link_rows(left_channel)
-        right_c = _as_link_rows(right_channel)
-        near = jnp.where(left_is_near, left_c, right_c)
-        far = jnp.where(left_is_near, right_c, left_c)
-        refused = refused | (
-            brackets
-            & readable
-            & (near == 0.0)
-            & (far != 0.0)
-            & jnp.isfinite(far)
-            & _quotient_is_subnormal(factors=(far, distance_to_near), divisor=span)
-        )
-    return jnp.any(refused, axis=-1).reshape(query_arr.shape)
-
-
-def _quotient_is_subnormal(
-    *, factors: tuple[FloatND, FloatND], divisor: FloatND
-) -> BoolND:
-    """Report where `|f0| * |f1| / |divisor|` is a nonzero subnormal.
-
-    Decided from the exponents, because the product and the quotient are exactly
-    the intermediates a flushing backend destroys — forming either of them would
-    answer with the zero the caller is trying to detect.
-
-    `frexp` writes each magnitude as `mantissa * 2**exponent` with the mantissa in
-    `[0.5, 1)`, so the quotient's mantissa lies in `(0.25, 2)` and one halving or
-    one doubling returns it to `[0.5, 1)`. Both mantissa and exponent are then
-    directly comparable with the same decomposition of the smallest normal, and
-    neither carries a magnitude that can leave the range on the way.
-    """
-    mantissa = jnp.ones_like(divisor)
-    exponent = jnp.zeros_like(divisor, dtype=jnp.int32)
-    for factor in factors:
-        factor_mantissa, factor_exponent = jnp.frexp(jnp.abs(factor))
-        mantissa = mantissa * factor_mantissa
-        exponent = exponent + factor_exponent
-    divisor_mantissa, divisor_exponent = jnp.frexp(jnp.abs(divisor))
-    mantissa = mantissa / divisor_mantissa
-    exponent = exponent - divisor_exponent
-
-    # `frexp` writes a magnitude as `mantissa * 2**exponent` with the mantissa in
-    # `[mantissa_floor, 1)`. The quotient of three such mantissas lies in
-    # `(mantissa_floor / 2, 2)`, so one halving or one doubling restores the
-    # normalization and makes exponent and mantissa comparable term by term.
-    mantissa_floor = 0.5
-    mantissa, exponent = (
-        jnp.where(mantissa >= 1.0, mantissa * mantissa_floor, mantissa),
-        jnp.where(mantissa >= 1.0, exponent + 1, exponent),
-    )
-    mantissa, exponent = (
-        jnp.where(mantissa < mantissa_floor, mantissa / mantissa_floor, mantissa),
-        jnp.where(mantissa < mantissa_floor, exponent - 1, exponent),
-    )
-
-    tiny_mantissa, tiny_exponent = jnp.frexp(
-        jnp.asarray(jnp.finfo(divisor.dtype).tiny, dtype=divisor.dtype)
-    )
-    return (exponent < tiny_exponent) | (
-        (exponent == tiny_exponent) & (mantissa < tiny_mantissa)
-    )
-
-
 class EnvelopeWinner(NamedTuple):
     """One fixed-shape standing link per query in an interval-block fold."""
 
@@ -918,66 +773,36 @@ def empty_envelope_winner(
     return winner
 
 
-def _batched_link_terms(
+def _bracketed_values(
     *,
     left_grid: FloatND,
     right_grid: FloatND,
     left_value: FloatND,
     right_value: FloatND,
     live: BoolND,
-    stable_index: IntND,
     query: FloatND,
-) -> tuple[_OrdinaryRank, BoolND]:
-    """Build the ordinary total-order fields for per-query segment rows."""
+) -> FloatND:
+    """Read each link's value at its row's query, `-inf` where it does not bracket."""
     q = query[:, None]
-    lower = jnp.minimum(left_grid, right_grid)
-    upper = jnp.maximum(left_grid, right_grid)
-    brackets = live & (q >= lower) & (q <= upper)
-    value_read = _along_link(
+    brackets = (
+        live
+        & (q >= jnp.minimum(left_grid, right_grid))
+        & (q <= jnp.maximum(left_grid, right_grid))
+    )
+    value = _along_link(
         left=left_value,
         right=right_value,
         query=q,
         left_grid=left_grid,
         right_grid=right_grid,
     )
-    slope_high, slope_low = _slope_words(
-        left_value=left_value,
-        right_value=right_value,
-        left_grid=left_grid,
-        right_grid=right_grid,
-    )
-    excluded = jnp.full_like(value_read, -jnp.inf)
-    return (
-        _OrdinaryRank(
-            value=jnp.where(brackets, value_read, excluded),
-            right_available=jnp.where(
-                brackets, (q < upper).astype(value_read.dtype), excluded
-            ),
-            slope_high=jnp.where(brackets, slope_high, excluded),
-            slope_low=jnp.where(brackets, slope_low, excluded),
-            stable_index=jnp.where(
-                brackets,
-                stable_index,
-                jnp.iinfo(stable_index.dtype).max,
-            ),
-        ),
-        brackets,
-    )
+    return jnp.where(brackets, value, -jnp.inf)
 
 
-def _ordinary_rank_argmax(*, rank: _OrdinaryRank) -> IntND:
-    """Select the largest ordinary rank, minimizing its final identity field."""
-    tied = jnp.ones_like(rank.value, dtype=bool)
-    for field in rank[:-1]:
-        best = jnp.max(jnp.where(tied, field, -jnp.inf), axis=1, keepdims=True)
-        tied = tied & (field == best)
-    earliest = jnp.min(
-        jnp.where(tied, rank.stable_index, jnp.iinfo(jnp.int32).max),
-        axis=1,
-        keepdims=True,
-    )
-    tied = tied & (rank.stable_index == earliest)
-    return jnp.argmax(tied, axis=1)[:, None].astype(jnp.int32)
+def _first_largest(values: FloatND) -> tuple[IntND, BoolND]:
+    """Return each row's first largest column, and whether any link offered a value."""
+    index = jnp.argmax(values, axis=1)[:, None].astype(jnp.int32)
+    return index, _pick_column(column=values, index=index) != -jnp.inf
 
 
 @overload
@@ -1033,9 +858,11 @@ def merge_envelope_winner(
 ) -> EnvelopeWinner | _SavingsEnvelopeWinner:
     """Fold one candidate block into a standing, globally identified winner.
 
-    The held link occupies a temporary column only.  Its explicit identity and
-    every challenger's one-shot identity are passed as data, so neither ordinary
-    nor certified ownership can depend on where a block happens to be stored.
+    The held link occupies the first column. In the ordinary arithmetic the largest
+    value wins and the first column on an exact tie, so the held link keeps a tie and
+    blocks folded in ascending order give one owner for every block width. The
+    certified order settles its final tie by the explicit identities, so its owner
+    does not depend on where a block is stored either.
     """
     savings_held = held if isinstance(held, _SavingsEnvelopeWinner) else None
     if (savings_held is None) != (candidate_savings is None):
@@ -1074,8 +901,8 @@ def merge_envelope_winner(
         )
         for held_column, block_column in zip(held[:10], links, strict=True)
     )
-    # The ordering reads geometry, value and identity only; the winner's policy
-    # and marginal are read from `columns` after the winner is known.
+    # The comparison reads geometry and value, and in the certified arithmetic the
+    # identity; the winner's policy and marginal are read from `columns` afterwards.
     left_grid, right_grid, left_value, right_value = columns[:4]
     live, identities = columns[8], columns[9]
 
@@ -1102,17 +929,16 @@ def merge_envelope_winner(
             resolved | ~jnp.any(block_brackets, axis=1)
         )
     else:
-        rank, brackets = _batched_link_terms(
-            left_grid=left_grid,
-            right_grid=right_grid,
-            left_value=left_value,
-            right_value=right_value,
-            live=live,
-            stable_index=identities,
-            query=flat_query,
+        index, resolved = _first_largest(
+            _bracketed_values(
+                left_grid=left_grid,
+                right_grid=right_grid,
+                left_value=left_value,
+                right_value=right_value,
+                live=live,
+                query=flat_query,
+            )
         )
-        index = _ordinary_rank_argmax(rank=rank)
-        resolved = jnp.any(brackets, axis=1)
         settled = held.settled.reshape(-1)
 
     picked = tuple(_pick_column(column=column, index=index) for column in columns[:8])
@@ -1125,15 +951,9 @@ def merge_envelope_winner(
                 *row,
                 jnp.where(jnp.isfinite(candidate_row[0]), candidate_savings, jnp.nan),
             )
-        unreadable = (
-            unreadable
-            | _subnormal_operand_present(row=row, query=jnp.asarray(query)).reshape(-1)
-            | _derived_subnormal_possible(
-                links=links,
-                query=jnp.asarray(query),
-                associated_channels=() if savings_links is None else (savings_links,),
-            ).reshape(-1)
-        )
+        unreadable = unreadable | _subnormal_operand_present(
+            row=row, query=jnp.asarray(query)
+        ).reshape(-1)
     shape = jnp.asarray(query).shape
     winner = EnvelopeWinner(
         *(jnp.where(resolved, field, 0).reshape(shape) for field in picked),
@@ -1183,9 +1003,10 @@ def fold_ascending_runs(
     disjoint intervals, so at query `q` only the link starting at its last point
     `p` with `x_p <= q`, the link ending there, and `p`'s self-bracket can bracket
     `q`. The fold visits the segments in turn, locates `p` by one search, and
-    folds those three links per query under their one-shot identities, in the
-    ordinary arithmetic. The winner equals `merge_envelope_winner` over the whole
-    path at `O(n_segments * (n + n_query * log n))` instead of `O(n * n_query)`.
+    folds those three links per query in the ordinary arithmetic. The largest value is
+    the one `merge_envelope_winner` finds over the whole path, at
+    `O(n_segments * (n + n_query * log n))` instead of `O(n * n_query)`; an exact tie
+    goes to the earliest segment.
     """
     savings_held = held if isinstance(held, _SavingsEnvelopeWinner) else None
     if (savings_held is None) != (candidate_savings is None):
@@ -1281,28 +1102,19 @@ def _merge_link_rows_ordinary(
     )
     left_grid, right_grid, left_value, right_value = columns[:4]
     live, identities = columns[8], columns[9]
-    rank, brackets = _batched_link_terms(
-        left_grid=left_grid,
-        right_grid=right_grid,
-        left_value=left_value,
-        right_value=right_value,
-        live=live,
-        stable_index=identities,
-        query=query,
+    index, resolved = _first_largest(
+        _bracketed_values(
+            left_grid=left_grid,
+            right_grid=right_grid,
+            left_value=left_value,
+            right_value=right_value,
+            live=live,
+            query=query,
+        )
     )
-    index = _ordinary_rank_argmax(rank=rank)
-    resolved = jnp.any(brackets, axis=1)
     picked = tuple(_pick_column(column=column, index=index) for column in columns[:8])
     picked_identity = _pick_column(column=identities, index=index)
-    unreadable = (
-        standing.unreadable.reshape(-1)
-        | refused
-        | _derived_subnormal_possible(
-            links=rows,
-            query=query,
-            associated_channels=() if savings_rows is None else (savings_rows,),
-        ).reshape(-1)
-    )
+    unreadable = standing.unreadable.reshape(-1) | refused
     shape = query.shape
     winner = EnvelopeWinner(
         *(jnp.where(resolved, field, 0).reshape(shape) for field in picked),
@@ -1389,25 +1201,22 @@ def merge_query_point_columns(
     zero-width pairs at `query[j]`, or dead. In the one-shot layout point `(i, j)`
     is the candidate pair starting at `first_index[i, j]`: its pair link carries
     that identity and its two self-brackets `first_self_index` plus it and plus
-    one. A zero-width link brackets only its own abscissa, so with strictly
-    increasing queries a column is read by its own query alone, and folding each
-    column into that query's standing winner equals the one-shot read over the
-    whole bank at `O(n_points * n_query)` instead of `O(n_points * n_query**2)`.
+    one; `first_index` ascends down each column. A zero-width link brackets only its
+    own abscissa, so with strictly increasing queries a column is read by its own
+    query alone, and folding each column into that query's standing winner equals the
+    one-shot read over the whole bank at `O(n_points * n_query)` instead of
+    `O(n_points * n_query**2)`.
 
     Within a column every live pair reads its stored value, extends nowhere
-    right, and has slope zero, so the total order keeps the largest value and,
-    among equal values, the smallest identity. That point alone is folded. A
-    stored subnormal operand anywhere in the bank still refuses every query on a
-    flushing backend, as the one-shot read does. Where the columns were already
-    reduced from a larger bank, `bank` passes that bank's channels `(endog,
-    policy, value, marginal[, savings])`, which the refusal then reads instead.
+    right, and has slope zero, so both arithmetics keep the largest value and, among
+    equal values, the first point. That point alone is folded. A stored subnormal
+    operand anywhere in the bank still refuses every query on a flushing backend, as
+    the one-shot read does. Where the columns were already reduced from a larger bank,
+    `bank` passes that bank's channels `(endog, policy, value, marginal[, savings])`,
+    which the refusal then reads instead.
     """
     live = jnp.isfinite(endog_grid) & jnp.isfinite(value)
-    top = jnp.max(jnp.where(live, value, -jnp.inf), axis=0)
-    best = jnp.argmin(
-        jnp.where(live & (value == top), first_index, jnp.iinfo(jnp.int32).max),
-        axis=0,
-    )[None, :]
+    best = jnp.argmax(jnp.where(live, value, -jnp.inf), axis=0)[None, :]
 
     def pick(column: FloatND | IntND) -> FloatND | IntND:
         return jnp.take_along_axis(column, best, axis=0)[0]
@@ -1862,13 +1671,7 @@ def _reduce_envelope_ordinary(
             *row,
             jnp.where(jnp.isfinite(endog_grid), candidate_savings, jnp.nan),
         )
-    unreadable = _subnormal_operand_present(
-        row=row, query=query
-    ) | _derived_subnormal_possible(
-        links=links,
-        query=query,
-        associated_channels=() if savings_endpoints is None else (savings_endpoints,),
-    )
+    unreadable = _subnormal_operand_present(row=row, query=query)
     if isinstance(reduction, _SavingsEnvelopeReduction):
         unreadable = unreadable | ~jnp.isfinite(reduction.savings)
     readable_value, readable_policy, readable_marginal = (
@@ -1979,33 +1782,6 @@ def _envelope_exact(
     )
 
 
-def _slope_words(
-    *,
-    left_value: FloatND,
-    right_value: FloatND,
-    left_grid: FloatND,
-    right_grid: FloatND,
-) -> tuple[FloatND, FloatND]:
-    """Return the value-slope as two words, from exact endpoint differences.
-
-    Both differences are formed by `two_sum` and so are exact; only the division
-    rounds, and it rounds into a pair rather than a single float. Two slopes are
-    then ordered whenever the working precision separates them twice over, where
-    one rounded float stops separating them once the slope is steep.
-
-    A zero-width link has no slope. Its divisor is displaced to keep the
-    quotient finite; the tie-break only ever reads it against another
-    zero-width link, which the right-extension field has already ordered.
-    """
-    width = dd_from_difference(right_grid, left_grid)
-    safe_width = (
-        jnp.where(width[0] == 0.0, jnp.ones_like(width[0]), width[0]),
-        jnp.where(width[0] == 0.0, jnp.zeros_like(width[1]), width[1]),
-        width[2],
-    )
-    return dd_quotient(dd_from_difference(right_value, left_value), safe_width)
-
-
 class _BlockTerms(NamedTuple):
     """What one segment block contributes at every query, all `(n_query, block)`."""
 
@@ -2017,12 +1793,6 @@ class _BlockTerms(NamedTuple):
     """Policy read along the link at the query."""
     marginal: FloatND
     """Marginal read along the link at the query."""
-    slope_high: FloatND
-    """Leading word of the link's value-slope, for the right-continuous tie-break."""
-    slope_low: FloatND
-    """Trailing word of the same slope, which orders what the leading word ties."""
-    upper: FloatND
-    """Upper endpoint of the link, for the same tie-break."""
 
 
 def _block_query_terms(
@@ -2059,20 +1829,11 @@ def _block_query_terms(
     value_interp = read(left=left_value[None, :], right=right_value[None, :])
     policy_interp = read(left=left_policy[None, :], right=right_policy[None, :])
     marginal_interp = read(left=left_marginal[None, :], right=right_marginal[None, :])
-    slope_high, slope_low = _slope_words(
-        left_value=left_value[None, :],
-        right_value=right_value[None, :],
-        left_grid=spread_left_grid,
-        right_grid=spread_right_grid,
-    )
     return _BlockTerms(
         brackets=brackets,
         value=value_interp,
         policy=policy_interp,
         marginal=marginal_interp,
-        slope_high=slope_high,
-        slope_low=slope_low,
-        upper=upper,
     )
 
 
@@ -2111,7 +1872,7 @@ def _link_blocks(
 
     The padding is dead segments, which never bracket a query, so a padded block
     contributes nothing a live one would not. Its stable identities are the
-    largest representable index so they cannot win a final identity comparison.
+    largest representable index, which names no link.
 
     Args:
         links: The candidate links.
@@ -2180,28 +1941,6 @@ def _pad_column(*, column: FloatND, fill: float, n_padding: int) -> FloatND:
     return jnp.concatenate([column, jnp.full((n_padding,), fill, dtype=column.dtype)])
 
 
-class _OrdinaryRank(NamedTuple):
-    """The fields the ordinary read compares, in the order it compares them.
-
-    The largest read wins outright; among candidates reading exactly level the
-    right-continuous tie-break decides, preferring one that extends strictly to
-    the right of the query and then the larger value-slope. A candidate that does
-    not bracket the query carries `-inf` in every field, so it loses on the first
-    comparison and never reaches the later ones.
-    """
-
-    value: FloatND
-    """Value read along the link at the query."""
-    right_available: FloatND
-    """Whether the link extends strictly right of the query, as a number."""
-    slope_high: FloatND
-    """Leading word of the link's value-slope."""
-    slope_low: FloatND
-    """Trailing word of the same slope, which orders what the leading word ties."""
-    stable_index: IntND
-    """Global stored-link identity; the smaller identity wins the final tie."""
-
-
 def _envelope_blocked_ordinary(
     *,
     links: _SegmentLinks,
@@ -2213,11 +1952,10 @@ def _envelope_blocked_ordinary(
 
     Taking a maximum does not require the candidates to be present at once, so
     the scan holds one `(n_query, block_size)` window and a running winner. The
-    winner is the largest read, ties broken right-continuously — one ordered
-    comparison over the fields of `_OrdinaryRank`, applied first within a block
-    and then between the block's best and the standing best. A challenger has to
-    beat the standing winner outright to replace it, so an earlier candidate
-    keeps a tie however the candidates are partitioned.
+    winner is the largest read, first within a block and then between the block's
+    best and the standing best. A challenger has to beat the standing winner
+    outright to replace it, so the first candidate keeps an exact tie however the
+    candidates are partitioned.
 
     Args:
         links: The candidate links.
@@ -2235,9 +1973,9 @@ def _envelope_blocked_ordinary(
     blocks, live_blocks, stable_blocks = _link_blocks(
         links=links, block_size=block_size, savings_endpoints=savings_endpoints
     )
-    step = functools.partial(_ordinary_block_step, flat=flat, dtype=dtype)
+    step = functools.partial(_ordinary_block_step, flat=flat)
 
-    empty_rank = jnp.full((n_query,), -jnp.inf, dtype=dtype)
+    empty_value = jnp.full((n_query,), -jnp.inf, dtype=dtype)
     empty_stable_index = jnp.full(
         (n_query,),
         jnp.iinfo(links.stable_index.dtype).max,
@@ -2247,7 +1985,7 @@ def _envelope_blocked_ordinary(
     carry, _ = jax.lax.scan(
         step,
         (
-            *(empty_rank,) * 4,
+            empty_value,
             empty_stable_index,
             *(empty_channel,) * (3 if savings_endpoints is None else 4),
         ),
@@ -2256,18 +1994,18 @@ def _envelope_blocked_ordinary(
     decided = jnp.isfinite(carry[0])
     value, policy, marginal = (
         jnp.where(decided, channel, jnp.nan).reshape(query.shape)
-        for channel in carry[5:8]
+        for channel in carry[2:5]
     )
     reduction = _EnvelopeReduction(
         published=(value, policy, marginal),
-        owner=jnp.where(decided, carry[4], NO_OWNER).reshape(query.shape),
+        owner=jnp.where(decided, carry[1], NO_OWNER).reshape(query.shape),
     )
     if savings_endpoints is None:
         return reduction
     return _SavingsEnvelopeReduction(
         published=reduction.published,
         owner=cast("IntND", reduction.owner),
-        savings=jnp.where(decided, carry[8], jnp.nan).reshape(query.shape),
+        savings=jnp.where(decided, carry[5], jnp.nan).reshape(query.shape),
     )
 
 
@@ -2277,41 +2015,11 @@ def _ordinary_block_best(
     block_live: BoolND,
     block_stable_index: IntND,
     flat: Float1D,
-    dtype: jnp.dtype,
-) -> tuple[_OrdinaryRank, tuple[FloatND, ...]]:
-    """The block's own winner per query, as its rank and its channels."""
+) -> tuple[FloatND, IntND, tuple[FloatND, ...]]:
+    """The block's own winner per query: its compared value, identity and channels."""
     terms = _block_query_terms(block=block, live=block_live, flat=flat)
-    excluded = jnp.full_like(terms.value, -jnp.inf)
-    offered = _OrdinaryRank(
-        value=jnp.where(terms.brackets, terms.value, excluded),
-        right_available=jnp.where(
-            terms.brackets,
-            (flat[:, None] < terms.upper).astype(dtype),
-            excluded,
-        ),
-        slope_high=jnp.where(terms.brackets, terms.slope_high, excluded),
-        slope_low=jnp.where(terms.brackets, terms.slope_low, excluded),
-        stable_index=jnp.where(
-            terms.brackets,
-            jnp.broadcast_to(block_stable_index[None, :], terms.brackets.shape),
-            jnp.iinfo(block_stable_index.dtype).max,
-        ),
-    )
-    still_tied = jnp.ones_like(offered.value, dtype=bool)
-    for field in offered[:-1]:
-        best = jnp.max(jnp.where(still_tied, field, -jnp.inf), axis=1, keepdims=True)
-        still_tied = still_tied & (field == best)
-    earliest = jnp.min(
-        jnp.where(
-            still_tied,
-            offered.stable_index,
-            jnp.iinfo(offered.stable_index.dtype).max,
-        ),
-        axis=1,
-        keepdims=True,
-    )
-    still_tied = still_tied & (offered.stable_index == earliest)
-    index = jnp.argmax(still_tied, axis=1)[:, None].astype(jnp.int32)
+    offered = jnp.where(terms.brackets, terms.value, -jnp.inf)
+    index = jnp.argmax(offered, axis=1)[:, None].astype(jnp.int32)
     associated = ()
     if block.shape[-1] == _LINK_COLUMNS_WITH_SAVINGS:
         associated = (
@@ -2336,7 +2044,8 @@ def _ordinary_block_best(
             ),
         )
     return (
-        _OrdinaryRank(*(_pick_column(column=field, index=index) for field in offered)),
+        _pick_column(column=offered, index=index),
+        block_stable_index[index[:, 0]],
         (
             _pick_column(column=terms.value, index=index),
             _pick_column(column=terms.policy, index=index),
@@ -2352,34 +2061,20 @@ def _ordinary_block_step(
     block_live_and_stable: tuple[FloatND, BoolND, IntND],
     *,
     flat: Float1D,
-    dtype: jnp.dtype,
 ) -> tuple[tuple[FloatND | IntND, ...], None]:
-    """Replace the standing ordinary winner where this block's best outranks it."""
-    n_query = flat.shape[0]
-    held = _OrdinaryRank(*carry[:5])
-    standing = carry[5:]
-    offered, channels = _ordinary_block_best(
+    """Replace the standing ordinary winner where this block's best is larger."""
+    held = carry[0]
+    offered, stable_index, channels = _ordinary_block_best(
         block=block_live_and_stable[0],
         block_live=block_live_and_stable[1],
         block_stable_index=block_live_and_stable[2],
         flat=flat,
-        dtype=dtype,
     )
-    decided = jnp.zeros((n_query,), dtype=bool)
-    take = jnp.zeros((n_query,), dtype=bool)
-    for challenging, holding in zip(offered[:-1], held[:-1], strict=True):
-        take = take | (~decided & (challenging > holding))
-        decided = decided | (challenging != holding)
-    take = take | (~decided & (offered.stable_index < held.stable_index))
-    return (
-        *(
-            jnp.where(take, challenging, holding)
-            for challenging, holding in zip(offered, held, strict=True)
-        ),
-        *(
-            jnp.where(take, offered_channel, standing_channel)
-            for offered_channel, standing_channel in zip(
-                channels, standing, strict=True
-            )
-        ),
+    # An overflowed read is NaN and wins, as in the maximum within a block.
+    take = (offered > held) | jnp.isnan(offered)
+    return tuple(
+        jnp.where(take, challenging, holding)
+        for challenging, holding in zip(
+            (offered, stable_index, *channels), carry, strict=True
+        )
     ), None

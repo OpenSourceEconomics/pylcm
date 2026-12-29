@@ -116,7 +116,6 @@ class _LinkTermsKwargs(TypedDict):
     left_value: envelope_query.FloatND
     right_value: envelope_query.FloatND
     live: envelope_query.BoolND
-    stable_index: envelope_query.IntND
     query: envelope_query.FloatND
 
 
@@ -274,9 +273,9 @@ class _Trace:
         self.link_blocks: list[dict[str, NDArray[_TraceScalar]]] = []
         """The one-shot ordinary reduction's link partition: one entry."""
         self.block_terms: list[dict[str, NDArray[_TraceScalar]]] = []
-        """The one-shot ordinary rank fields, one entry per link block."""
+        """The one-shot ordinary link reads, one entry per link block."""
         self.link_terms: list[dict[str, NDArray[_TraceScalar]]] = []
-        """The streamed ordinary rank fields, one entry per streamed block."""
+        """The streamed ordinary link values as compared, one entry per block."""
 
 
 def _bound(
@@ -314,7 +313,7 @@ def _instrument(
     production_merge = nbegm_step.merge_envelope_winner if fold is None else fold
     production_link_blocks = envelope_query._link_blocks
     production_block_terms = envelope_query._block_query_terms
-    production_link_terms = envelope_query._batched_link_terms
+    production_link_values = envelope_query._bracketed_values
 
     def at_query(
         **kwargs: Unpack[_QueryKwargs],
@@ -351,19 +350,15 @@ def _instrument(
         )
         return type(terms)(*(bound[n] for n in terms._fields))
 
-    def link_terms(
-        **kwargs: Unpack[_LinkTermsKwargs],
-    ) -> tuple[envelope_query._OrdinaryRank, envelope_query.BoolND]:
-        rank, brackets = production_link_terms(**kwargs)
-        arrays = dict(zip(rank._fields, rank, strict=True)) | {"brackets": brackets}
-        bound = _bound(sink=trace.link_terms, arrays=arrays)
-        return type(rank)(*(bound[n] for n in rank._fields)), bound["brackets"]
+    def link_values(**kwargs: Unpack[_LinkTermsKwargs]) -> FloatND:
+        value = production_link_values(**kwargs)
+        return _bound(sink=trace.link_terms, arrays={"value": value})["value"]
 
     patch.setattr(nbegm_step, "envelope_at_query", at_query)
     patch.setattr(nbegm_step, "merge_envelope_winner", merge)
     patch.setattr(envelope_query, "_link_blocks", link_blocks)
     patch.setattr(envelope_query, "_block_query_terms", block_terms)
-    patch.setattr(envelope_query, "_batched_link_terms", link_terms)
+    patch.setattr(envelope_query, "_bracketed_values", link_values)
 
 
 class _Candidate(NamedTuple):
@@ -388,13 +383,10 @@ class _Link(NamedTuple):
 
 
 class _Keys(NamedTuple):
-    """The ordinary rank fields one link carried against every query, as compared."""
+    """The value one link carried against every query, as the ordinary fold compared."""
 
     brackets: NDArray[_TraceScalar]
     value: NDArray[_TraceScalar]
-    right_available: NDArray[_TraceScalar]
-    slope_high: NDArray[_TraceScalar]
-    slope_low: NDArray[_TraceScalar]
 
 
 class _Route(NamedTuple):
@@ -477,7 +469,7 @@ def _admit(
 def _empty_keys(*, n_query: int, dtype: np.dtype[_TraceScalar]) -> _Keys:
     return _Keys(
         np.zeros(n_query, dtype=bool),
-        *(np.full(n_query, np.nan, dtype=dtype) for _ in range(4)),
+        np.full(n_query, np.nan, dtype=dtype),
     )
 
 
@@ -537,9 +529,6 @@ def _one_shot_route(
         ):
             assert isinstance(block, np.ndarray)
             assert block.ndim == 1
-            right_available = (query[:, None] < terms["upper"]).astype(
-                terms["value"].dtype
-            )
             for column, scalar_identity in enumerate(block):
                 identity = int(scalar_identity)
                 if identity == _PADDING_IDENTITY:
@@ -548,12 +537,7 @@ def _one_shot_route(
                     keys=keys,
                     identity=identity,
                     rows=terms["brackets"][:, column],
-                    fields=(
-                        terms["value"][:, column],
-                        right_available[:, column],
-                        np.broadcast_to(terms["slope_high"][:, column], (n_query,)),
-                        np.broadcast_to(terms["slope_low"][:, column], (n_query,)),
-                    ),
+                    fields=(terms["value"][:, column],),
                     n_query=n_query,
                     notes=notes,
                 )
@@ -637,15 +621,16 @@ def _streamed_route(
         )
         if keys is None:
             continue
-        terms = trace.link_terms[index]
+        values = trace.link_terms[index]["value"]
+        brackets = values != -np.inf
         # Column 0 is the standing winner, whose identity is per query; the block's
         # own links follow in storage order.
-        for row in np.flatnonzero(terms["brackets"][:, 0]).tolist():
+        for row in np.flatnonzero(brackets[:, 0]).tolist():
             _set_keys(
                 keys=keys,
                 identity=int(block["held_stable_index"][row]),
                 rows=np.arange(n_query) == row,
-                fields=tuple(terms[f][:, 0] for f in _Keys._fields[1:]),
+                fields=(values[:, 0],),
                 n_query=n_query,
                 notes=notes,
             )
@@ -653,8 +638,8 @@ def _streamed_route(
             _set_keys(
                 keys=keys,
                 identity=identity,
-                rows=terms["brackets"][:, column],
-                fields=tuple(terms[f][:, column] for f in _Keys._fields[1:]),
+                rows=brackets[:, column],
+                fields=(values[:, column],),
                 n_query=n_query,
                 notes=notes,
             )
@@ -792,7 +777,10 @@ def _exact_owner(*, route: _Route, node: int) -> int:
 
 
 def _ordinary_owner(*, route: _Route, node: int) -> int:
-    """The lexicographic maximum of the rank fields the ordinary fold compared."""
+    """The largest value the ordinary fold compared, the first link on a tie.
+
+    One block holds every link that brackets a query, in the order of the identities.
+    """
     assert route.keys is not None
     best: tuple[tuple[_TraceScalar | int, ...], int] | None = None
     for identity, keys in route.keys.items():
@@ -955,10 +943,9 @@ def test_each_route_publishes_the_maximum_of_the_records_it_folded(
     Under certified arithmetic the order is the literal one — exact affine value,
     right extension, exact slope, smaller stable identity — evaluated in rational
     arithmetic on the stored records. Under ordinary arithmetic the fold compares
-    working-format rank fields it evaluates itself; those fields are captured as
-    compared and the owner must be their lexicographic maximum, so the ordinary
-    certificate covers the reduction, and the field evaluation is the documented
-    ordinary contract.
+    working-format values it reads itself; those values are captured as compared and
+    the owner must be the first largest, so the ordinary certificate covers the
+    reduction, and the read is the documented ordinary contract.
     """
     _skip_without_payload(arithmetic)
     _certify_selection(_route(arithmetic=arithmetic, interval_width=interval_width))
@@ -1170,7 +1157,7 @@ def _synthetic_route(
 ) -> _Route:
     """A route over a hand-built candidate stack, for the certificate's controls.
 
-    Under ordinary arithmetic the rank fields come from the production evaluation
+    Under ordinary arithmetic the compared values come from the production read
     of the stack's links, taken eagerly; the controls exercise the certificate's
     selection rule, not the fold that would evaluate them in a compiled program.
     """
@@ -1195,22 +1182,22 @@ def _synthetic_route(
             feasibility_partition=None,
             feasible_interval_mask=None,
         )
-        rank, brackets = envelope_query._batched_link_terms(
+        values = envelope_query._bracketed_values(
             left_grid=segment_links.left_grid[None, :],
             right_grid=segment_links.right_grid[None, :],
             left_value=segment_links.left_value[None, :],
             right_value=segment_links.right_value[None, :],
             live=segment_links.live[None, :],
-            stable_index=segment_links.stable_index[None, :],
             query=jnp.asarray(query),
         )
+        values = np.asarray(values)
         keys = {}
         for column, identity in enumerate(identities.tolist()):
             _set_keys(
                 keys=keys,
                 identity=identity,
-                rows=np.asarray(brackets)[:, column],
-                fields=tuple(np.asarray(f)[:, column] for f in rank[:4]),
+                rows=values[:, column] != -np.inf,
+                fields=(values[:, column],),
                 n_query=int(query.shape[0]),
                 notes=notes,
             )

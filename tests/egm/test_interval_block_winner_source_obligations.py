@@ -8,9 +8,6 @@ and rebuilt native payload are unavailable.
 import ast
 from pathlib import Path
 
-import pytest
-from _interval_block_winner_source import ordinary_identity
-
 ROOT = Path(__file__).resolve().parents[2]
 QUERY = ROOT / "src/_lcm/egm/upper_envelope/query.py"
 STEP = ROOT / "src/_lcm/egm/nbegm_step.py"
@@ -65,58 +62,6 @@ def _class_source(*, path: Path, name: str) -> str:
     segment = ast.get_source_segment(text, nodes[-1])
     assert segment is not None
     return segment
-
-
-def test_ordinary_order_uses_the_global_index_as_its_last_field() -> None:
-    assert ordinary_identity(_tree(QUERY)) == "stable"
-    assert "merge_envelope_winner" in _text(QUERY)
-    assert "stable_index=identities" in _text(QUERY)
-
-
-@pytest.mark.parametrize(
-    ("old", "new"),
-    [
-        ("class _OrdinaryRank(NamedTuple):", "class _LocalRank(NamedTuple):"),
-        ("for field in rank[:-1]:", "for field in rank:"),
-        (
-            "earliest = jnp.min(\n        jnp.where(tied, rank.stable_index,",
-            "earliest = jnp.max(\n        jnp.where(tied, rank.stable_index,",
-        ),
-        (
-            "earliest = jnp.min(\n        jnp.where(\n            still_tied,",
-            "earliest = jnp.max(\n        jnp.where(\n            still_tied,",
-        ),
-        (
-            "block_stable_index=block_live_and_stable[2]",
-            "block_stable_index=block_live_and_stable[1]",
-        ),
-        (
-            "offered.stable_index < held.stable_index",
-            "offered.stable_index > held.stable_index",
-        ),
-        (
-            "jnp.where(take, offered_channel, standing_channel)",
-            "jnp.where(take, standing_channel, offered_channel)",
-        ),
-    ],
-    ids=[
-        "missing-rank",
-        "identity-in-primary-fields",
-        "dense-largest-identity",
-        "block-largest-identity",
-        "block-local-identity",
-        "reversed-standing-identity",
-        "mismatched-payload",
-    ],
-)
-def test_ordinary_source_control_rejects_identity_or_payload_defects(
-    *, old: str, new: str
-) -> None:
-    """Missing source seams and mutated live comparisons fail before the oracle."""
-    source = _text(QUERY)
-    assert source.count(old) == 1
-    with pytest.raises(AssertionError, match="ordinary"):
-        ordinary_identity(ast.parse(source.replace(old, new, 1)))
 
 
 def test_python_exact_winner_abi_requires_an_explicit_stable_index_operand() -> None:
@@ -192,7 +137,7 @@ def test_docs_retire_the_transition_and_expose_the_planner_width() -> None:
     docs = _text(SOLVER_DOCS)
     assert "`interval` (`INTERVAL_AXIS`) streams the continuation read" in docs
     assert "global stored-link index" in docs
-    assert "decides ownership by the same total order" in docs
+    assert "the same owner under both envelope arithmetics" in docs
     assert "return_owner=True" in docs
     assert "units in the last place" in docs
     assert "ExecutionConfig(axis_widths={INTERVAL_AXIS: 2})" in docs

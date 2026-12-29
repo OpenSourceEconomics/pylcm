@@ -37,6 +37,8 @@ _VALUE = jnp.asarray([5 / 3, 2.0, 7 / 3, 0.0, 2.0, 4.0])
 _SEGMENT_ID = jnp.asarray([0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
 _MARGINAL = jnp.asarray([1 / 3, 1 / 3, 1 / 3, 2.0, 2.0, 2.0])
 _X_QUERY = jnp.asarray([10.0, 10.5, 11.0, 11.1, 11.5, 12.0])
+# The abscissa where the two branches are exactly equal.
+_TIE = 11.0
 
 
 def _envelope(arithmetic: ComparisonArithmetic) -> tuple[FloatND, FloatND, FloatND]:
@@ -55,10 +57,20 @@ def _envelope(arithmetic: ComparisonArithmetic) -> tuple[FloatND, FloatND, Float
 def test_the_ordinary_read_decides_a_well_scaled_envelope_as_the_certified_one_does(
     channel: int,
 ) -> None:
-    """On a well-scaled crossing both arithmetics publish the same envelope."""
+    """Both arithmetics publish one value, and one policy away from the exact tie."""
     certified = _envelope("certified")[channel]
     ordinary = _envelope("ordinary")[channel]
-    np.testing.assert_allclose(ordinary, certified, rtol=1e-12, atol=1e-12)
+    compared = (_X_QUERY != _TIE) | (channel == 0)
+    np.testing.assert_allclose(
+        ordinary[compared], certified[compared], rtol=1e-12, atol=1e-12
+    )
+
+
+def test_each_arithmetic_breaks_the_exact_tie_by_its_own_rule() -> None:
+    """The ordinary read keeps the first branch, the certified one the steeper."""
+    tie = _X_QUERY == _TIE
+    assert _envelope("ordinary")[1][tie].tolist() == [3.0]
+    assert _envelope("certified")[1][tie].tolist() == [0.5]
 
 
 def test_the_ordinary_read_emits_none_of_the_certified_machinery() -> None:

@@ -237,15 +237,6 @@ def test_limits_arithmetic_exemption_to_declared_operators(tmp_path: Path) -> No
     ]
 
 
-def test_accepts_repository_arithmetic_module() -> None:
-    repository_root = Path(__file__).parents[2]
-    source = (
-        repository_root / "src" / "_lcm" / "egm" / "upper_envelope" / "double_double.py"
-    )
-
-    assert find_keyword_only_violations(paths=[source]) == ()
-
-
 def test_rejects_orphaned_callback_exemption(tmp_path: Path) -> None:
     source = tmp_path / "orphan.py"
     source.write_text(

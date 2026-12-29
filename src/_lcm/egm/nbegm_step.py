@@ -2001,7 +2001,7 @@ def _read_euler_and_node_bank(
 
     Where those identities would pass the int32 maximum, each query's candidates
     are named in a bank of the Euler points and one corner column instead: the
-    order at every query is unchanged, so are the channels, and only a published
+    winner at every query is unchanged, so are the channels, and only a published
     owner is then local to its query.
     """
     n_euler = euler[0].shape[0]
@@ -3257,10 +3257,11 @@ def _streamed_interval_continuation_envelope(
 
     Each block solves its own intervals, stacks their candidate families, and
     folds them against the standing winner, which re-enters carrying the global
-    stored-link index of the candidate that produced it. Given the candidate
-    records, ownership is decided by the same total order over the same
-    identities as the one-shot layout, so no partition can move a query to
-    another candidate by where a record is stored. The records themselves are
+    stored-link index of the candidate that produced it. A query is bracketed by
+    the candidates of its own interval only, and one block holds them all in the
+    order of the one-shot layout. Given the candidate records, every partition
+    therefore finds the same owner: the largest value, and on an exact tie the
+    first candidate (`"ordinary"`) or the certified order's. The records themselves are
     produced by kernels the backend vectorizes per compiled block width, so a
     width can move a record by a few units in the last place, and by more where
     a candidate's own arithmetic cancels, as a point candidate's consumption
@@ -7050,8 +7051,9 @@ def _envelope_on_nodes(
     Every branch of a jump step ascends in liquid. In the ordinary arithmetic a node
     therefore finds the links that bracket it by one search per ascending run
     (`fold_ascending_runs`), instead of comparing every node with every candidate.
-    The winner is the one `envelope_at_query` finds over the whole bank. The
-    certified arithmetic reads the whole bank.
+    The largest value is the one `envelope_at_query` finds over the whole bank; an
+    exact tie goes to the earliest run, and to a run before a point. The certified
+    arithmetic reads the whole bank.
 
     Args:
         candidates: Branches that ascend in liquid, at least within each segment.

@@ -34,18 +34,29 @@ class _Candidates(TypedDict):
     x_query: FloatND
 
 
-def _assert_original_tuple(*, result: _AssociatedRead) -> None:
+# Policy, marginal, saving and owner of the two crossing branches at their exact tie:
+# the certified order takes the rising branch, the ordinary read the first one.
+_AT_TIE: dict[ComparisonArithmetic, tuple[float, float, float, int]] = {
+    "certified": (21.0, 10.0, 205.0, 2),
+    "ordinary": (11.0, 3.0, 103.0, 0),
+}
+
+
+def _assert_original_tuple(
+    *, result: _AssociatedRead, arithmetic: ComparisonArithmetic
+) -> None:
     value, policy, marginal, saving, owner = result
+    tie = _AT_TIE[arithmetic]
     for actual, expected in (
         (value, [1.5, 1.0, 1.5]),
-        (policy, [10.5, 21.0, 21.5]),
-        (marginal, [2.5, 10.0, 11.0]),
-        (saving, [102.0, 205.0, 207.0]),
+        (policy, [10.5, tie[0], 21.5]),
+        (marginal, [2.5, tie[1], 11.0]),
+        (saving, [102.0, tie[2], 207.0]),
     ):
         np.testing.assert_array_almost_equal(
             actual, expected, decimal=DECIMAL_PRECISION
         )
-    np.testing.assert_array_equal(owner, [0, 2, 2])
+    np.testing.assert_array_equal(owner, [0, tie[3], 2])
 
 
 @pytest.mark.parametrize("arithmetic", ["certified", "ordinary"])
@@ -182,16 +193,17 @@ def test_query_envelope_preserves_original_saving_from_its_winning_link(
         "segment_id": jnp.asarray([0.0, 0.0, 1.0, 1.0]),
         "x_query": jnp.asarray([0.5, 1.0, 1.5]),
     }
+    tie = _AT_TIE[arithmetic]
     control = envelope_at_query(**candidates, arithmetic=arithmetic, return_owner=True)
     for actual, expected in zip(
         control[:3],
-        ([1.5, 1.0, 1.5], [10.5, 21.0, 21.5], [2.5, 10.0, 11.0]),
+        ([1.5, 1.0, 1.5], [10.5, tie[0], 21.5], [2.5, tie[1], 11.0]),
         strict=True,
     ):
         np.testing.assert_array_almost_equal(
             actual, expected, decimal=DECIMAL_PRECISION
         )
-    np.testing.assert_array_equal(control[3], [0, 2, 2])
+    np.testing.assert_array_equal(control[3], [0, tie[3], 2])
     assert "candidate_savings" in inspect.signature(envelope_at_query).parameters
     read = cast("Callable[..., _AssociatedRead]", envelope_at_query)
     result = jax.jit(read, static_argnames=("arithmetic", "return_owner"))(
@@ -200,7 +212,7 @@ def test_query_envelope_preserves_original_saving_from_its_winning_link(
         arithmetic=arithmetic,
         return_owner=True,
     )
-    _assert_original_tuple(result=result)
+    _assert_original_tuple(result=result, arithmetic=arithmetic)
 
 
 @pytest.mark.parametrize("arithmetic", ["certified", "ordinary"])
@@ -266,5 +278,6 @@ def test_streamed_envelope_keeps_original_saving_through_a_partial_dead_block(
             arithmetic=arithmetic,
         )
     _assert_original_tuple(
-        result=finish(winner=winner, query=query, arithmetic=arithmetic)
+        result=finish(winner=winner, query=query, arithmetic=arithmetic),
+        arithmetic=arithmetic,
     )
