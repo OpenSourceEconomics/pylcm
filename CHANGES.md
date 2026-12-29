@@ -15,6 +15,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   policies and continuations, and the memory plan did not count them. There are no such
   arrays any more. A custom solver that declares a template with arrays works as before.
 
+### `FUESEnvelope` needs less memory
+
+- The step that merges candidates at the same grid point needed memory that grew with the
+  square of the number of candidates. It now grows in proportion to this number. The
+  results do not change.
+
 ### `NBEGM` sees a budget interval between two liquid grid points
 
 - **Some values were wrong.** This concerns `NBEGM` regimes whose only state is liquid

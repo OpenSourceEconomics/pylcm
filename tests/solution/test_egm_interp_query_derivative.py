@@ -20,9 +20,7 @@ The published derivative contract, everywhere:
   search is right-continuous),
 - exactly on the *last* valid node: the node's own limited slope — the
   economics a parent Euler inversion consumes at a reachable top-node
-  alignment (zero there would feed `u'(c) = 0` into the inversion). This is
-  the one deliberate divergence from the right germ, whose clamp semantics
-  (`0` at and above the node) apply to tie *selection* only,
+  alignment (zero there would feed `u'(c) = 0` into the inversion),
 - singleton row: `0` (constant clamp); empty row: NaN (the value carries the
   poison; the derivative is non-authoritative).
 """
@@ -37,10 +35,6 @@ from _lcm.egm.continuation import _aggregate_child_choices
 from _lcm.egm.interp import interp_on_padded_grid, prepare_padded_grid
 from _lcm.solution.feasibility import BoundedResult
 from lcm.typing import Float1D, FloatND
-from tests.solution._outer_envelope_reference import (
-    interp_right_germ_on_padded_grid,
-    outer_envelope_at_query,
-)
 
 
 def test_exact_node_continuation_gradient_matches_carry_marginal() -> None:
@@ -87,15 +81,12 @@ def test_exact_node_continuation_gradient_matches_carry_marginal() -> None:
     )
 
 
-def test_query_gradient_follows_the_two_object_contract_on_a_node_grid() -> None:
-    """`jax.grad` equals the germ's first derivative except at the last node.
+def test_query_gradient_on_a_quadratic_row_is_the_exact_slope() -> None:
+    """`jax.grad` is `2q` on exact `x²` data, on and between the nodes.
 
-    On exact-`x²` data the read reproduces the polynomial, so the derivative
-    is `2q` off nodes and the right piece's slope at interior nodes — equal
-    to the germ everywhere except at the boundaries: below the first node
-    the published derivative is the first bracket's secant (the read extends
-    it) and at the exact last valid node it is the node's own limited slope,
-    while the germ (the tie selector) is zero at both.
+    Below the first node it is the first bracket's secant, because the read
+    extends that line. At the last valid node it is the node's own slope, and
+    strictly above it is zero.
     """
     xp = jnp.array([1.0, 2.0, 3.0, jnp.nan])
     fp = jnp.array([1.0, 4.0, 9.0, jnp.nan])
@@ -108,20 +99,14 @@ def test_query_gradient_follows_the_two_object_contract_on_a_node_grid() -> None
     got = [float(jax.grad(read)(jnp.asarray(q))) for q in queries]
 
     np.testing.assert_allclose(got, [3.0, 2.0, 3.0, 4.0, 5.5, 6.0, 0.0], atol=1e-12)
-    _, germ_first, _, _ = interp_right_germ_on_padded_grid(
-        x_query=jnp.asarray(queries), xp=xp, fp=fp, fp_slopes=slopes
-    )
-    np.testing.assert_allclose(
-        np.asarray(germ_first), [0.0, 2.0, 3.0, 4.0, 5.5, 0.0, 0.0], atol=1e-12
-    )
 
 
 def test_query_gradient_at_a_duplicated_abscissa_uses_the_right_piece() -> None:
     """At a duplicated kink abscissa the query derivative is the right piece's.
 
     The value read at the duplicate publishes the right duplicate's value, so
-    its derivative is the right bracket's limited slope — matching the germ,
-    never a blend across the kink.
+    its derivative is the right bracket's limited slope, never a blend across
+    the kink.
     """
     xp = jnp.array([0.0, 1.0, 1.0, 2.0])
     fp = jnp.array([0.0, 1.0, 1.0, 3.0])
@@ -245,60 +230,6 @@ def test_value_tangents_survive_the_query_derivative_contract() -> None:
     assert bool(jnp.isfinite(weights).all())
     np.testing.assert_allclose(float(jnp.sum(weights[:2])), 1.0, rtol=1e-12)
     np.testing.assert_allclose(float(weights[2]), 0.0, atol=1e-12)
-
-
-def test_terminal_tie_between_right_identical_candidates_is_owned_by_the_left_owner() -> (  # noqa: E501
-    None
-):
-    """A tie exactly at a shared terminal abscissa belongs to the left owner.
-
-    Two candidates ending at the same abscissa with equal terminal values are
-    right-identical there (both clamp: right-finite, all right-germ
-    derivatives zero), so ownership falls to the branch that carries the
-    envelope on the left neighborhood — here the flatter candidate whose
-    published marginal (1.0) lies inside the envelope's generalized gradient
-    at the boundary. The steeper candidate's 2.0 does not, in either
-    candidate order.
-    """
-    candidate_endog = jnp.array([[0.0, 1.0, 2.0], [0.0, 1.0, 2.0]])
-    candidate_value = jnp.array([[0.0, 1.0, 2.0], [-2.0, 0.0, 2.0]])
-    candidate_marginal = jnp.array([[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]])
-
-    value, marginal = outer_envelope_at_query(
-        candidate_endog=candidate_endog,
-        candidate_value=candidate_value,
-        candidate_marginal=candidate_marginal,
-        x_query=jnp.array([2.0]),
-    )
-
-    np.testing.assert_allclose(float(value[0]), 2.0, atol=1e-12)
-    np.testing.assert_allclose(float(marginal[0]), 1.0, atol=1e-12)
-
-
-def test_terminal_tie_between_locally_identical_candidates_falls_back_to_index() -> (
-    None
-):
-    """Candidates identical in value on both sides of a terminal tie tie by index.
-
-    Both candidates share the value row, and both raw marginal rows exceed
-    three times every bracket secant, so the Fritsch-Carlson limiter caps both
-    value reads to the *same* cubic — germs on both sides agree to third
-    order, no local information separates the branches, and the deterministic
-    fallback applies: the lowest index wins and its marginal row is published.
-    """
-    candidate_endog = jnp.array([[0.0, 1.0, 2.0], [0.0, 1.0, 2.0]])
-    candidate_value = jnp.array([[0.0, 1.0, 2.0], [0.0, 1.0, 2.0]])
-    candidate_marginal = jnp.array([[100.0, 100.0, 100.0], [50.0, 50.0, 50.0]])
-
-    value, marginal = outer_envelope_at_query(
-        candidate_endog=candidate_endog,
-        candidate_value=candidate_value,
-        candidate_marginal=candidate_marginal,
-        x_query=jnp.array([2.0]),
-    )
-
-    np.testing.assert_allclose(float(value[0]), 2.0, atol=1e-12)
-    np.testing.assert_allclose(float(marginal[0]), 100.0, atol=1e-12)
 
 
 def test_singleton_query_gradient_stays_zero_under_the_analytic_rule() -> None:

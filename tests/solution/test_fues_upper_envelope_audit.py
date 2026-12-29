@@ -22,6 +22,7 @@ from _lcm.egm.interp import interp_on_padded_grid
 from _lcm.egm.step_core import _publish_V_and_carry_rows
 from _lcm.egm.upper_envelope.fues import (
     _intersect_lines,
+    _reduce_coincident_groups,
     refine_envelope,
 )
 from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
@@ -524,3 +525,40 @@ def test_segment_crossing_on_the_later_node_emits_both_branch_policies() -> None
     np.testing.assert_allclose(
         _read_policy(grid=g, policy=p, query=10.1), 2.0, atol=_ATOL
     )
+
+
+@pytest.mark.parametrize("use_savings", [True, False])
+def test_coincident_groups_reduce_as_in_a_plain_loop(*, use_savings: bool) -> None:
+    """Each group keeps the first copy of every source among its value-maximizers.
+
+    The rows hold groups of one, two and many points with repeated sources, dead
+    points at the end and infinite values. The kept points stay where they are,
+    so the order at a crossing (left owner, then right owner) does not change.
+    """
+    rng = np.random.default_rng(seed=3)
+    n = 60
+    grid = np.sort(np.append(rng.integers(0, 15, n - 5), [np.nan] * 5).astype(float))
+    value = rng.choice([-np.inf, 1.0, 2.0, np.inf], size=n)
+    policy, savings = rng.integers(0, 4, size=(2, n)).astype(float)
+    source = savings if use_savings else policy
+
+    expected = []
+    seen: set[tuple[float, float]] = set()
+    for i in range(n):
+        key = (grid[i], source[i])
+        is_max = np.isfinite(grid[i]) and value[i] == value[grid == grid[i]].max()
+        expected.append(is_max and key not in seen)
+        if is_max:
+            seen.add(key)
+
+    columns = (grid, policy, value, savings)
+    got = _reduce_coincident_groups(
+        grid_sorted=jnp.asarray(grid),
+        policy_sorted=jnp.asarray(policy),
+        value_sorted=jnp.asarray(value),
+        savings_sorted=jnp.asarray(savings),
+        use_savings=use_savings,
+    )
+    assert 0 < sum(expected) < n
+    for reduced, column in zip(got, columns, strict=True):
+        np.testing.assert_array_equal(reduced, np.where(expected, column, np.nan))

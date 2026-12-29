@@ -24,6 +24,8 @@ Behavior:
   linear case.
 """
 
+from typing import Literal
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -32,26 +34,6 @@ import pytest
 from _lcm.egm import interp
 from lcm.typing import Float1D, FloatND, ScalarFloat, ScalarInt
 from tests.conftest import X64_ENABLED
-from tests.solution._outer_envelope_reference import (
-    interp_left_germ_on_padded_grid,
-    interp_right_germ_on_padded_grid,
-)
-
-# The germ read and its host reference rerun identical interpolation
-# arithmetic, so the two sides agree to the active float precision's
-# roundoff, not better. The k-th germ component divides by the bracket
-# width to the k-th power, amplifying that roundoff by one power of `1/h`
-# per derivative order — so the higher components carry correspondingly
-# looser float32 bounds.
-_GERM_ATOL = 1e-9 if X64_ENABLED else 2e-5
-if X64_ENABLED:
-    _GERM_COMPONENT_RTOL_ATOL = dict.fromkeys((1, 2, 3), (1e-07, 1e-09))
-else:
-    _GERM_COMPONENT_RTOL_ATOL = {
-        1: (1e-3, 3e-4),
-        2: (1e-3, 1e-2),
-        3: (1e-3, 3e-1),
-    }
 
 
 def test_matches_numpy_interp_on_clean_grid() -> None:
@@ -730,52 +712,93 @@ def test_reads_on_an_empty_row_propagate_nan() -> None:
     assert bool(jnp.isnan(paired_derivative))
 
 
-def _host_right_germ(
-    *, xp: np.ndarray, fp: np.ndarray, slopes: np.ndarray, x_query: float
-) -> tuple[bool, float, float, float]:
-    """Scalar NumPy reference for the value read's right germ.
+type _Side = Literal["left", "right"]
 
-    Independent of the JAX implementation: plain `searchsorted` bracket lookup
-    (right-continuous at nodes), the Fritsch-Carlson limiter written out
-    scalar-wise, and the bracket cubic differentiated analytically — with `t`
-    the relative position, `h` the width, and `c_l`, `c_u` the Hermite
-    coefficients, the piece is `p(t) = f_l + Δf t + c_l t + (c_u - 2 c_l) t² +
-    (c_l - c_u) t³`. Right-finite with all derivatives zero on both clamp rays
-    (strictly below the first node; at or above the last).
+
+def _host_derivative(
+    *, xp: np.ndarray, fp: np.ndarray, slopes: np.ndarray, x_query: float, side: _Side
+) -> float:
+    """Slope of the value read at one query, in plain scalar arithmetic.
+
+    The slope is zero above the last node and in a bracket with an infinite
+    value, and the first bracket's secant below the first node. Elsewhere it is
+    the derivative of the bracket's cubic, written in the usual Hermite basis with
+    the node slopes limited to three times the secant.
     """
-    valid = ~np.isnan(xp)
-    x_valid, f_valid, s_valid = xp[valid], fp[valid], slopes[valid]
-    if x_query < x_valid[0] or x_query >= x_valid[-1]:
-        return True, 0.0, 0.0, 0.0
-    lower = int(np.searchsorted(x_valid, x_query, side="right")) - 1
-    width = x_valid[lower + 1] - x_valid[lower]
-    relative_position = (x_query - x_valid[lower]) / width
-    right_finite = bool(np.isfinite(f_valid[lower]) and np.isfinite(f_valid[lower + 1]))
-    df = f_valid[lower + 1] - f_valid[lower]
-    if not np.isfinite(df):
-        return right_finite, 0.0, 0.0, 0.0
-    secant = df / width
-    if not (np.isfinite(s_valid[lower]) and np.isfinite(s_valid[lower + 1])):
-        return right_finite, float(secant), 0.0, 0.0
+    if x_query > xp[-1]:
+        return 0.0
+    located = np.searchsorted(xp, x_query, side=side)
+    lower = int(np.clip(located, 1, len(xp) - 1)) - 1
+    width = xp[lower + 1] - xp[lower]
+    secant = (fp[lower + 1] - fp[lower]) / width
+    if not np.isfinite(secant):
+        return 0.0
+    if x_query < xp[0]:
+        return float(secant)
+    left, right = (
+        np.sign(secant) * min(abs(slope), 3.0 * abs(secant))
+        if slope * secant > 0.0
+        else 0.0
+        for slope in slopes[lower : lower + 2]
+    )
+    t = (x_query - xp[lower]) / width
+    return float(
+        6.0 * t * (1.0 - t) * secant
+        + (1.0 - 4.0 * t + 3.0 * t**2) * left
+        + (3.0 * t**2 - 2.0 * t) * right
+    )
 
-    def limit(slope: float) -> float:
-        if slope * secant <= 0.0:
-            return 0.0
-        return float(np.sign(secant) * min(abs(slope), 3.0 * abs(secant)))
 
-    coeff_lower = width * limit(s_valid[lower]) - df
-    coeff_upper = df - width * limit(s_valid[lower + 1])
-    t = relative_position
-    first = (
-        df
-        + (1.0 - 2.0 * t) * ((1.0 - t) * coeff_lower + t * coeff_upper)
-        + t * (1.0 - t) * (coeff_upper - coeff_lower)
-    ) / width
-    second = (
-        2.0 * (coeff_upper - 2.0 * coeff_lower) + 6.0 * (coeff_lower - coeff_upper) * t
-    ) / width**2
-    third = 6.0 * (coeff_lower - coeff_upper) / width**3
-    return right_finite, float(first), float(second), float(third)
+@pytest.mark.parametrize("dead_first_node", [False, True])
+@pytest.mark.parametrize("route", ["grad", "left", "right"])
+def test_read_derivatives_match_a_scalar_host_on_random_rows(
+    *, route: Literal["grad", "left", "right"], dead_first_node: bool
+) -> None:
+    """`jax.grad` of the read and both paired derivatives equal the host's slope.
+
+    Random rows are read on the nodes, inside the brackets and outside the
+    support. Many node slopes are steep enough for the limiter to bind.
+    """
+    rng = np.random.default_rng(seed=42)
+    xp = np.asarray(jnp.asarray(np.cumsum(rng.uniform(0.1, 1.0, size=30))))
+    fp = rng.normal(size=30)
+    slopes = rng.normal(scale=5.0, size=30)
+    if dead_first_node:
+        fp[0] = -np.inf
+    queries = np.concatenate(
+        [xp, (xp[:-1] + xp[1:]) / 2.0, [xp[0] - 0.5, xp[-1] + 0.5]]
+    )
+    row = {
+        "xp": jnp.asarray(xp),
+        "fp": jnp.asarray(fp),
+        "fp_slopes": jnp.asarray(slopes),
+    }
+    search_grid, valid_length = interp.prepare_padded_grid(row["xp"])
+
+    def read(query: ScalarFloat) -> FloatND:
+        return interp.interp_on_padded_grid(x_query=query, **row)
+
+    side: _Side = "left" if route == "left" else "right"
+    if route == "grad":
+        derivative = jax.vmap(jax.grad(read))(jnp.asarray(queries))
+    else:
+        _, derivative = interp.interp_and_derivative_on_prepared_grid(
+            x_query=jnp.asarray(queries),
+            search_grid=search_grid,
+            valid_length=valid_length,
+            side=side,
+            **row,
+        )
+
+    np.testing.assert_allclose(
+        np.asarray(derivative),
+        [
+            _host_derivative(xp=xp, fp=fp, slopes=slopes, x_query=q, side=side)
+            for q in queries
+        ],
+        rtol=1e-7 if X64_ENABLED else 1e-3,
+        atol=1e-9 if X64_ENABLED else 3e-4,
+    )
 
 
 def test_paired_left_read_at_a_duplicated_terminal_returns_the_left_piece_slope(
@@ -854,215 +877,6 @@ def test_paired_left_read_matches_the_right_read_strictly_inside_a_bracket(
 
     assert float(left_pair[0]) == float(right_pair[0])
     assert float(left_pair[1]) == float(right_pair[1])
-
-
-def test_right_germ_reproduces_a_cubic_interior_derivatives() -> None:
-    """With exact node slopes the germ of `x**3` is `(3x², 6x, 6)`.
-
-    A cubic with exact endpoint values and slopes is reproduced exactly by the
-    Hermite bracket (four constraints determine the cubic), so all three of its
-    derivative reads are exact wherever the limiter is inactive — and the read
-    is right-finite.
-    """
-    xp = jnp.array([1.0, 1.5, 2.0, 3.0])
-    fp = xp**3
-    slopes = 3.0 * xp**2
-    x_query = jnp.array([1.2, 1.5, 1.9, 2.4])
-
-    right_finite, first, second, third = interp_right_germ_on_padded_grid(
-        x_query=x_query, xp=xp, fp=fp, fp_slopes=slopes
-    )
-
-    assert bool(right_finite.all())
-    np.testing.assert_allclose(first, 3.0 * np.asarray(x_query) ** 2, rtol=1e-9)
-    np.testing.assert_allclose(second, 6.0 * np.asarray(x_query), rtol=1e-9)
-    np.testing.assert_allclose(third, np.full(4, 6.0), rtol=1e-9)
-
-
-def test_right_germ_at_a_node_uses_the_right_brackets_limited_slope() -> None:
-    """At a node the first right derivative is the right bracket's limited slope.
-
-    The value row rises by `0.1` per bracket while the node carries a raw slope
-    of `100`; the Fritsch-Carlson limiter caps the value read's slope at three
-    times the secant, so the first right derivative at the node is `0.3`, not
-    `100`.
-    """
-    xp = jnp.array([0.0, 1.0, 2.0])
-    fp = jnp.array([0.9, 1.0, 1.1])
-    slopes = jnp.array([0.1, 100.0, 0.1])
-
-    _, first, _, _ = interp_right_germ_on_padded_grid(
-        x_query=jnp.array([1.0]), xp=xp, fp=fp, fp_slopes=slopes
-    )
-
-    np.testing.assert_allclose(float(first[0]), 0.3, atol=_GERM_ATOL)
-
-
-def test_right_germ_is_flat_and_finite_on_the_clamp_rays() -> None:
-    """The read clamps outside the valid range: right-finite, all derivatives zero.
-
-    Strictly below the first node and at or above the last valid node the value
-    read is constant; a query exactly on the first node is interior (its right
-    bracket exists) and keeps the bracket's slope.
-    """
-    xp = jnp.array([1.0, 2.0, 4.0, jnp.nan])
-    fp = jnp.array([0.0, 3.0, 5.0, jnp.nan])
-    slopes = jnp.array([3.0, 3.0, 1.0, jnp.nan])
-
-    right_finite, first, second, third = interp_right_germ_on_padded_grid(
-        x_query=jnp.array([0.5, 1.0, 4.0, 7.0]), xp=xp, fp=fp, fp_slopes=slopes
-    )
-
-    assert bool(right_finite.all())
-    np.testing.assert_allclose(np.asarray(first), [0.0, 3.0, 0.0, 0.0], atol=1e-12)
-    np.testing.assert_allclose(float(second[0]), 0.0, atol=1e-12)
-    np.testing.assert_allclose(float(third[0]), 0.0, atol=1e-12)
-
-
-def test_right_germ_flags_a_neg_inf_bracket_as_not_right_finite() -> None:
-    """A `-inf` bracket endpoint is not right-finite; derivatives are zero.
-
-    The read is `-inf` on the bracket's interior, so a candidate tied at a
-    finite node whose right bracket dies must be distinguishable from a finite
-    constant clamp — the flag carries that distinction, the derivatives stay
-    zero (never NaN).
-    """
-    xp = jnp.array([0.0, 1.0, 2.0])
-    fp = jnp.array([0.0, 1.0, -jnp.inf])
-    slopes = jnp.array([1.0, 1.0, 1.0])
-
-    right_finite, first, second, third = interp_right_germ_on_padded_grid(
-        x_query=jnp.array([1.0, 1.5]), xp=xp, fp=fp, fp_slopes=slopes
-    )
-
-    assert not bool(right_finite.any())
-    np.testing.assert_allclose(np.asarray(first), [0.0, 0.0], atol=1e-12)
-    np.testing.assert_allclose(np.asarray(second), [0.0, 0.0], atol=1e-12)
-    np.testing.assert_allclose(np.asarray(third), [0.0, 0.0], atol=1e-12)
-
-
-def test_right_germ_matches_scalar_host_on_random_rows() -> None:
-    """The vectorized right germ equals an independent scalar reference.
-
-    Random strictly-ascending rows with arbitrary finite values and slopes are
-    read at interior points, exactly at nodes, and on both clamp rays; the JAX
-    implementation must agree with the scalar NumPy host at every query, in
-    every germ component.
-    """
-    rng = np.random.default_rng(seed=42)
-    for _ in range(5):
-        xp = np.cumsum(rng.uniform(0.1, 1.0, size=7))
-        fp = rng.normal(size=7)
-        slopes = rng.normal(scale=5.0, size=7)
-        nodes = xp.tolist()
-        interior = ((xp[:-1] + xp[1:]) / 2.0).tolist()
-        rays = [xp[0] - 0.5, xp[-1] + 0.5]
-        queries = np.array(nodes + interior + rays)
-
-        got = interp_right_germ_on_padded_grid(
-            x_query=jnp.asarray(queries),
-            xp=jnp.asarray(xp),
-            fp=jnp.asarray(fp),
-            fp_slopes=jnp.asarray(slopes),
-        )
-
-        expected = [
-            _host_right_germ(xp=xp, fp=fp, slopes=slopes, x_query=q) for q in queries
-        ]
-        np.testing.assert_array_equal(np.asarray(got[0]), [e[0] for e in expected])
-        for component in (1, 2, 3):
-            rtol, atol = _GERM_COMPONENT_RTOL_ATOL[component]
-            np.testing.assert_allclose(
-                np.asarray(got[component]),
-                [e[component] for e in expected],
-                rtol=rtol,
-                atol=atol,
-            )
-
-
-def test_left_germ_reproduces_a_cubic_interior_derivatives() -> None:
-    """With exact node slopes the left germ of `x**3` is `(3x², 6x, 6)`.
-
-    The Hermite bracket reproduces a cubic exactly, so the left germ — the
-    located *left* bracket's derivatives at the query — agrees with the
-    polynomial's derivatives at interior points and at interior nodes (where
-    the left and right pieces of a smooth interpolant coincide).
-    """
-    xp = jnp.array([1.0, 1.5, 2.0, 3.0])
-    fp = xp**3
-    slopes = 3.0 * xp**2
-    x_query = jnp.array([1.2, 1.5, 1.9, 2.4, 3.0])
-
-    left_finite, first, second, third = interp_left_germ_on_padded_grid(
-        x_query=x_query, xp=xp, fp=fp, fp_slopes=slopes
-    )
-
-    assert bool(left_finite.all())
-    np.testing.assert_allclose(first, 3.0 * np.asarray(x_query) ** 2, rtol=1e-9)
-    np.testing.assert_allclose(second, 6.0 * np.asarray(x_query), rtol=1e-9)
-    np.testing.assert_allclose(third, np.full(5, 6.0), rtol=1e-9)
-
-
-def test_left_germ_at_a_node_uses_the_left_brackets_limited_slope() -> None:
-    """At a node the first left derivative is the left bracket's limited slope.
-
-    The value row rises by `0.1` per bracket while the node carries a raw slope
-    of `100`; the limiter caps the value read's slope at three times the
-    secant, so the first left derivative at the node is `0.3` — read at the
-    right edge of the node's *left* bracket, where the right germ would read
-    the right bracket instead.
-    """
-    xp = jnp.array([0.0, 1.0, 2.0])
-    fp = jnp.array([0.9, 1.0, 1.1])
-    slopes = jnp.array([0.1, 100.0, 0.1])
-
-    _, first, _, _ = interp_left_germ_on_padded_grid(
-        x_query=jnp.array([1.0]), xp=xp, fp=fp, fp_slopes=slopes
-    )
-
-    np.testing.assert_allclose(float(first[0]), 0.3, atol=_GERM_ATOL)
-
-
-def test_left_germ_is_dead_at_and_below_the_first_node() -> None:
-    """At or below the first valid node the left germ is dead with zeros.
-
-    The stacked readers mask a candidate to `-inf` below its first finite
-    node, so as an envelope candidate the branch owns no left neighborhood at
-    its support start — not left-finite, all derivatives zero. Strictly above
-    the last valid node the read clamps to a constant: left-finite, zeros.
-    """
-    xp = jnp.array([1.0, 2.0, 4.0, jnp.nan])
-    fp = jnp.array([0.0, 3.0, 5.0, jnp.nan])
-    slopes = jnp.array([3.0, 3.0, 1.0, jnp.nan])
-
-    left_finite, first, second, third = interp_left_germ_on_padded_grid(
-        x_query=jnp.array([0.5, 1.0, 4.0, 7.0]), xp=xp, fp=fp, fp_slopes=slopes
-    )
-
-    np.testing.assert_array_equal(np.asarray(left_finite), [False, False, True, True])
-    np.testing.assert_allclose(np.asarray(first)[:2], [0.0, 0.0], atol=1e-12)
-    np.testing.assert_allclose(np.asarray(first)[2:], [1.0, 0.0], atol=1e-12)
-    np.testing.assert_allclose(np.asarray(second)[[0, 1, 3]], 0.0, atol=1e-12)
-    np.testing.assert_allclose(np.asarray(third)[[0, 1, 3]], 0.0, atol=1e-12)
-
-
-def test_left_germ_flags_a_neg_inf_bracket_as_not_left_finite() -> None:
-    """A `-inf` left-bracket endpoint is not left-finite; derivatives are zero.
-
-    The read is `-inf` on the bracket's interior immediately left of the
-    query, so a candidate tied at the finite node above a dead bracket must
-    not claim the left neighborhood.
-    """
-    xp = jnp.array([0.0, 1.0, 2.0])
-    fp = jnp.array([-jnp.inf, 1.0, 2.0])
-    slopes = jnp.array([1.0, 1.0, 1.0])
-
-    left_finite, first, _, _ = interp_left_germ_on_padded_grid(
-        x_query=jnp.array([0.5, 1.0]), xp=xp, fp=fp, fp_slopes=slopes
-    )
-
-    assert not bool(left_finite.any())
-    np.testing.assert_allclose(np.asarray(first), [0.0, 0.0], atol=1e-12)
 
 
 def test_stochastic_prefold_declares_the_hermite_limiter_tradeoff() -> None:

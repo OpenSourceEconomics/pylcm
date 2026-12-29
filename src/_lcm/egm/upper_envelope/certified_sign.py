@@ -1,4 +1,4 @@
-"""Affine channel arithmetic and backend readability of subnormal operands."""
+"""Backend readability of subnormal operands."""
 
 from functools import cache
 
@@ -7,23 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 from numpy.typing import DTypeLike
 
-from _lcm.egm.upper_envelope.double_double import (
-    DoubleDouble,
-    dd_add,
-    dd_from_difference,
-    dd_mul_float,
-)
 from lcm.typing import BoolND, FloatND
-
-
-def affine_numerator(
-    *, x0: FloatND, x1: FloatND, v0: FloatND, v1: FloatND, x_query: FloatND
-) -> DoubleDouble:
-    """Return `v0*(x1 - x) + v1*(x - x0)`, the width-scaled value at `x`."""
-    return dd_add(
-        dd_mul_float(dd_from_difference(x1, x_query), v0),
-        dd_mul_float(dd_from_difference(x_query, x0), v1),
-    )
 
 
 @cache

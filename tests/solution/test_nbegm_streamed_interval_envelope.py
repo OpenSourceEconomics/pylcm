@@ -108,7 +108,6 @@ class _BlockTermsKwargs(TypedDict):
     block: envelope_query.FloatND
     live: envelope_query.BoolND
     flat: envelope_query.Float1D
-    arithmetic: NotRequired[envelope_query.ComparisonArithmetic]
 
 
 class _LinkTermsKwargs(TypedDict):
@@ -707,7 +706,6 @@ def _inferior_fold(**kwargs: Unpack[_FoldKwargs]) -> EnvelopeWinner:
         query=q,
         left_grid=links.left_grid[None, :],
         right_grid=links.right_grid[None, :],
-        arithmetic="ordinary",
     )
     lowest = jnp.argmin(jnp.where(brackets, read, jnp.inf), axis=1)
     bracketed = jnp.any(brackets, axis=1)
@@ -865,7 +863,6 @@ def _certify_readout(route: _Route) -> None:
                 query=jnp.asarray(q),
                 left_grid=jnp.asarray(x0),
                 right_grid=jnp.asarray(x1),
-                arithmetic="ordinary",
             )
             assert_agrees_to_ulp(
                 got=published,
