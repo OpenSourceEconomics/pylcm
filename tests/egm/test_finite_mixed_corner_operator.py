@@ -25,7 +25,7 @@ from _lcm.egm.dcegm_query import (
 from _lcm.egm.query_data import EGMQueryData, QueryNodeKind
 from _lcm.egm.upper_envelope.segment_envelope import (
     OwnedEnvelope,
-    refine_envelope_exact,
+    refine_segment_envelope,
 )
 from _lcm.solution.feasibility import ContinuationReadCounts
 from _lcm.typing import EconFunctionKwargs
@@ -75,7 +75,8 @@ def _bank(*, query: DCEGMQuery, case: MixedCornerCase) -> _Bank:
             else:
                 # An economic row is emitted with a placeholder value and then
                 # relabelled, as the producer's known economic rows are.
-                emitted = refine_envelope_exact(
+                emitted = refine_segment_envelope(
+                    arithmetic="certified",
                     endog_grid=jnp.asarray([1.0, 1.5]),
                     policy=jnp.asarray([1.0, 1.5]) - ordinary.savings,
                     value=jnp.full((2,), 0.0 if economic else ordinary.value),

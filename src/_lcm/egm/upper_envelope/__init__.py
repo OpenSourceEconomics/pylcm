@@ -6,10 +6,11 @@ dominated candidates. The EGM step obtains its backend through
 `get_upper_envelope`, so additional algorithms slot in without touching the
 step itself. Currently implemented:
 
-- `ExactEnvelope` (`_lcm.egm.upper_envelope.segment_envelope`), the default: a
-  cell-driven construction that settles ownership by certified comparison, so
-  it recovers a branch owning an interior subinterval even where that branch
-  wins at no candidate abscissa,
+- `SegmentEnvelope` (`_lcm.egm.upper_envelope.segment_envelope`), the default: a
+  cell-driven construction that recovers a branch owning an interior
+  subinterval even where that branch wins at no candidate abscissa,
+- `ExactEnvelope`, the same construction with ownership settled by certified
+  comparison in the native kernel,
 - `FUESEnvelope` (`_lcm.egm.upper_envelope.fues`), the Fast Upper-Envelope Scan — a
   sequential scan that inserts crossing points between the segments its
   jump-threshold heuristic identifies,
@@ -34,6 +35,7 @@ from typing import Literal, NamedTuple, Protocol, cast, overload, runtime_checka
 
 import jax.numpy as jnp
 
+from _lcm.egm.comparison_arithmetic import ComparisonArithmetic
 from _lcm.egm.interp import prepare_padded_grid
 from _lcm.egm.upper_envelope.fues import (
     QueryBracket,
@@ -49,7 +51,7 @@ from _lcm.egm.upper_envelope.segment_envelope import (
     _line_read,
     _NegmBindingEnvelope,
     _OwnedNegmBindingEnvelope,
-    refine_envelope_exact,
+    refine_segment_envelope,
 )
 from _lcm.solution.dcegm import (
     DCEGM,
@@ -57,6 +59,7 @@ from _lcm.solution.dcegm import (
     FUESEnvelope,
     LTMEnvelope,
     RFCEnvelope,
+    SegmentEnvelope,
 )
 from lcm.typing import Float1D, FloatND, ScalarBool, ScalarFloat, ScalarInt
 
@@ -171,14 +174,19 @@ def get_upper_envelope(
         solver: The regime's DC-EGM solver configuration; its typed `envelope`
             object selects and configures the backend.
         n_refined: Static length of the refined output rows.
-        publish_provenance: Publish original saving and topology with ExactEnvelope.
+        publish_provenance: Publish original saving and topology, with
+            `SegmentEnvelope` or `ExactEnvelope` only.
 
     Returns:
         The configured backend.
 
     """
-    if publish_provenance and not isinstance(solver.envelope, ExactEnvelope):
-        raise ValueError("Owned provenance publication requires ExactEnvelope.")
+    if publish_provenance and not isinstance(
+        solver.envelope, SegmentEnvelope | ExactEnvelope
+    ):
+        raise ValueError(
+            "Owned provenance publication requires SegmentEnvelope or ExactEnvelope."
+        )
     if isinstance(solver.envelope, FUESEnvelope):
         return functools.partial(
             _fues_backend,
@@ -187,10 +195,11 @@ def get_upper_envelope(
             n_points_to_scan=solver.envelope.n_points_to_scan,
         )
 
-    if isinstance(solver.envelope, ExactEnvelope):
+    if isinstance(solver.envelope, SegmentEnvelope | ExactEnvelope):
         backend = functools.partial(
-            _exact_backend,
+            _segment_backend,
             max_runs=solver.envelope.max_runs,
+            arithmetic=_arithmetic_of(envelope=solver.envelope),
             n_refined=n_refined,
             publish_provenance=publish_provenance,
         )
@@ -258,14 +267,19 @@ def get_bracket_finder(
         n_refined: Static length of the refined envelope row every finder
             materializes before locating the bracket. This is the `n_pad`
             overflow threshold the asset-row publish compares `n_kept` against.
-        publish_provenance: Publish associated saving and support with ExactEnvelope.
+        publish_provenance: Publish associated saving and support, with
+            `SegmentEnvelope` or `ExactEnvelope` only.
 
     Returns:
         The configured bracket finder.
 
     """
-    if publish_provenance and not isinstance(solver.envelope, ExactEnvelope):
-        raise ValueError("Owned provenance publication requires ExactEnvelope.")
+    if publish_provenance and not isinstance(
+        solver.envelope, SegmentEnvelope | ExactEnvelope
+    ):
+        raise ValueError(
+            "Owned provenance publication requires SegmentEnvelope or ExactEnvelope."
+        )
     if isinstance(solver.envelope, FUESEnvelope):
         return functools.partial(
             _fues_bracket_finder,
@@ -285,16 +299,24 @@ def get_bracket_finder(
     if isinstance(solver.envelope, LTMEnvelope):
         return functools.partial(_ltm_bracket_finder, n_refined=n_refined)
 
-    if isinstance(solver.envelope, ExactEnvelope):
+    if isinstance(solver.envelope, SegmentEnvelope | ExactEnvelope):
         return functools.partial(
-            _exact_bracket_finder,
+            _segment_bracket_finder,
             max_runs=solver.envelope.max_runs,
+            arithmetic=_arithmetic_of(envelope=solver.envelope),
             n_refined=n_refined,
             publish_provenance=publish_provenance,
         )
 
     msg = f"Unknown upper-envelope backend: {solver.envelope!r}."
     raise ValueError(msg)
+
+
+def _arithmetic_of(
+    *, envelope: SegmentEnvelope | ExactEnvelope
+) -> ComparisonArithmetic:
+    """Return the arithmetic in which the configured envelope compares lines."""
+    return "certified" if isinstance(envelope, ExactEnvelope) else "ordinary"
 
 
 def _fues_backend(
@@ -327,7 +349,7 @@ def _fues_backend(
     )
 
 
-def _exact_backend(
+def _segment_backend(
     *,
     endog_grid: Float1D,
     policy: Float1D,
@@ -336,6 +358,7 @@ def _exact_backend(
     savings: Float1D,
     cell_width: int = 1,
     max_runs: int,
+    arithmetic: ComparisonArithmetic,
     n_refined: int,
     publish_provenance: bool = False,
     _binding_source_count: int | None = None,
@@ -346,7 +369,7 @@ def _exact_backend(
     | _NegmBindingEnvelope
     | _OwnedNegmBindingEnvelope
 ):
-    """Build the exact segment envelope of the candidate cloud.
+    """Build the segment envelope of the candidate cloud.
 
     The construction reads its topology off the candidate order and its geometry
     off the value links. Original saving follows those same owning links when
@@ -357,33 +380,36 @@ def _exact_backend(
         raise ValueError("Binding queries require their source-prefix count.")
     if _binding_queries is not None and _binding_source_count is not None:
         if publish_provenance:
-            return refine_envelope_exact(
+            return refine_segment_envelope(
                 endog_grid=endog_grid,
                 policy=policy,
                 value=value,
                 n_refined=n_refined,
                 max_runs=max_runs,
+                arithmetic=arithmetic,
                 cell_width=cell_width,
                 savings=savings,
                 _binding_source_count=_binding_source_count,
                 _binding_queries=_binding_queries,
             )
-        return refine_envelope_exact(
+        return refine_segment_envelope(
             endog_grid=endog_grid,
             policy=policy,
             value=value,
             n_refined=n_refined,
             max_runs=max_runs,
+            arithmetic=arithmetic,
             cell_width=cell_width,
             _binding_source_count=_binding_source_count,
             _binding_queries=_binding_queries,
         )
-    return refine_envelope_exact(
+    return refine_segment_envelope(
         endog_grid=endog_grid,
         policy=policy,
         value=value,
         n_refined=n_refined,
         max_runs=max_runs,
+        arithmetic=arithmetic,
         cell_width=cell_width,
         savings=savings if publish_provenance else None,
     )
@@ -553,7 +579,7 @@ def _ltm_bracket_finder(
     )
 
 
-def _exact_bracket_finder(
+def _segment_bracket_finder(
     *,
     endog_grid: Float1D,
     policy: Float1D,
@@ -563,26 +589,30 @@ def _exact_bracket_finder(
     cell_width: int = 1,
     x_query: ScalarFloat,
     max_runs: int,
+    arithmetic: ComparisonArithmetic,
     n_refined: int,
     publish_provenance: bool = False,
 ) -> QueryBracket | OwnedQueryBracket:
-    """Locate the query bracket from the exact segment envelope.
+    """Locate the query bracket from the segment envelope.
 
     Builds the same full NaN-padded row the full-envelope path publishes and
     slices the bracketing pair, so the two paths cannot diverge.
     """
     del marginal_utility
-    refined = refine_envelope_exact(
+    refined = refine_segment_envelope(
         endog_grid=endog_grid,
         policy=policy,
         value=value,
         n_refined=n_refined,
         max_runs=max_runs,
+        arithmetic=arithmetic,
         cell_width=cell_width,
         savings=savings if publish_provenance else None,
     )
     if isinstance(refined, OwnedEnvelope):
-        return _bracket_from_owned_row(refined=refined, x_query=x_query)
+        return _bracket_from_owned_row(
+            refined=refined, x_query=x_query, arithmetic=arithmetic
+        )
     refined_grid, refined_policy, refined_value, n_kept = refined
     return _bracket_from_refined_row(
         refined_grid=refined_grid,
@@ -594,9 +624,12 @@ def _exact_bracket_finder(
 
 
 def _bracket_from_owned_row(
-    *, refined: OwnedEnvelope, x_query: ScalarFloat
+    *,
+    refined: OwnedEnvelope,
+    x_query: ScalarFloat,
+    arithmetic: ComparisonArithmetic,
 ) -> OwnedQueryBracket:
-    """Read original saving from the exact bracket that owns the query."""
+    """Read original saving from the bracket that owns the query."""
     active_prefix = jnp.arange(refined.grid.size) < refined.n_kept
     construction_invalid = (refined.n_kept > refined.grid.size) | jnp.any(
         active_prefix
@@ -642,6 +675,7 @@ def _bracket_from_owned_row(
         x_query=jnp.where(endpoint, refined.grid[endpoint_index], x_query),
         endog_grid=refined.grid,
         ordinate=refined.savings,
+        arithmetic=arithmetic,
     )
     readable = (
         jnp.isfinite(bracket.lower_policy)

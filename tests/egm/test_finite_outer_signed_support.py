@@ -19,7 +19,7 @@ from _lcm.egm.nbegm_query import NBEGMQuery
 from _lcm.egm.query_data import EGMQueryData, QueryNodeKind, select_query_data
 from _lcm.egm.upper_envelope.segment_envelope import (
     OwnedEnvelope,
-    refine_envelope_exact,
+    refine_segment_envelope,
 )
 from _lcm.typing import EconFunctionKwargs
 from lcm.typing import FloatND, ScalarFloat
@@ -44,7 +44,8 @@ def _dc_component() -> _Component:
     """Retain source-emitted geometry on the canonical finite DC native grid."""
     query, pool = make_canonical_query()
     capacity = query.model.authority.row_capacity
-    emitted = refine_envelope_exact(
+    emitted = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray((1.0, 1.5)),
         policy=jnp.asarray((0.5, 0.75)),
         value=jnp.asarray((1.0, 1.0)),

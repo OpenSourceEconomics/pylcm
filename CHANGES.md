@@ -5,6 +5,34 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `DCEGM` and `NEGM` compare candidates in the working precision by default
+
+- The new `SegmentEnvelope` is the default envelope of `DCEGM` and `NEGM`. It builds the
+  same envelope as `ExactEnvelope`, the default so far, but compares candidates in the
+  working precision and not exactly. Its values agree up to rounding. At a tie, exact or
+  up to rounding, the policy can be the other candidate's, and values between grid
+  points and of earlier periods can then change within the interpolation error of the
+  grids.
+- Repeated solves are faster on the CPU, and the default no longer needs the compiled
+  kernel.
+- `envelope=ExactEnvelope()` gives the previous behaviour. Solutions saved with the old
+  default load only in a model that sets it.
+
+### `NEGM` with a borrowing limit given as a function
+
+- **Some values were wrong.** This concerns a period before such a regime that is solved
+  with an endogenous-grid method. Where next period's wealth is exactly a point of the
+  liquid grid, that period could use the marginal value of wealth from the wrong side of
+  the point, or zero.
+
+### Choices at the borrowing limit are no longer dropped by rounding
+
+- **Some values were slightly wrong.** Where the borrowing limit binds, `NEGM` could read
+  savings one rounding step below the limit. It then dropped the best durable choice at
+  single wealth points and used the second best. In a housing model, values were off by up
+  to about 3e-4. With 1,000 or more savings points, the solve could also stop with
+  `query_coverage_missing`.
+
 ### `NBEGM` compares candidates by their value only
 
 - With the default `envelope_arithmetic="ordinary"`, `NBEGM` now takes the candidate with
@@ -2292,10 +2320,8 @@ unchanged. The solvers keep the derivative rules they use themselves.
 ### MSS upper envelope removed
 
 - `MSSEnvelope` is no longer part of `lcm.solvers`: a timing study found it dominated
-  by `ExactEnvelope`. Select `ExactEnvelope` (the default), `FUESEnvelope`,
-  `RFCEnvelope` or `LTMEnvelope` instead. An interface for envelopes maintained outside
-  pylcm is planned in
-  [issue #632](https://github.com/OpenSourceEconomics/pylcm/issues/632).
+  by `ExactEnvelope`. Select `SegmentEnvelope` (the default), `ExactEnvelope`,
+  `FUESEnvelope`, `RFCEnvelope` or `LTMEnvelope` instead.
 
 ### Native current-IID EGM route removed
 

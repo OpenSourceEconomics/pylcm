@@ -36,6 +36,22 @@ from lcm.typing import Float1D, FloatND, ScalarFloat, ScalarInt
 from tests.conftest import X64_ENABLED
 
 
+@pytest.mark.parametrize("with_slopes", [False, True])
+def test_a_read_between_two_equal_values_returns_that_value(
+    *, with_slopes: bool
+) -> None:
+    """No rounding between equal nodes: savings at the limit stay at the limit."""
+    xp = jnp.array([0.0, 1.0])
+    fp = jnp.array([0.01, 0.01])
+    x_query = jnp.asarray(np.random.default_rng(0).random(1000))
+
+    got = interp.interp_on_padded_grid(
+        x_query=x_query, xp=xp, fp=fp, fp_slopes=jnp.zeros(2) if with_slopes else None
+    )
+
+    np.testing.assert_array_equal(got, np.full(1000, fp[0]))
+
+
 def test_matches_numpy_interp_on_clean_grid() -> None:
     """On an unpadded strictly ascending grid, results equal `np.interp`."""
     xp = jnp.array([1.0, 2.0, 4.0, 8.0])

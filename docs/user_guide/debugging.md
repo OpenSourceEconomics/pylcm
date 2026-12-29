@@ -52,11 +52,12 @@ Applications with stronger finite-value requirements must retain their own infin
 invariant. See [Solving and Simulating](solving_and_simulating.md) for the independent
 output and validation controls and snapshot behavior.
 
-A DC-EGM or NEGM regime solved with `ExactEnvelope` can also publish NaN without any of
-the usual causes. Where more than `max_runs` candidate runs cover one resource cell, the
-exact envelope poisons that row with NaN rather than publish a guess, often leaving the
-whole value function NaN. The error then names the regime's capacity; raise it with
-`ExactEnvelope(max_runs=...)` (see [Envelopes](../reference/envelopes.md)).
+A DC-EGM or NEGM regime solved with `SegmentEnvelope` (the default) or `ExactEnvelope`
+can also publish NaN without any of the usual causes. Where more than `max_runs`
+candidate runs cover one resource cell, the envelope poisons that row with NaN rather
+than publish a guess, often leaving the whole value function NaN. The error then names
+the envelope and its capacity; raise it with, for example,
+`SegmentEnvelope(max_runs=...)` (see [Envelopes](../reference/envelopes.md)).
 
 GridSearch simulation always raises `lcm.exceptions.NoFeasibleActionError` when an owned
 agent reaches a state with no feasible action, including with output and runtime checks

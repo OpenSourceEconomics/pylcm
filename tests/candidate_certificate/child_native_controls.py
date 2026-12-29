@@ -1,4 +1,4 @@
-"""Construct the overload declaration controls of `refine_envelope_exact`."""
+"""Construct the overload declaration controls of `refine_segment_envelope`."""
 
 import ast
 import copy
@@ -6,10 +6,10 @@ from pathlib import Path
 from types import ModuleType
 
 try:
-    from child_native_selection import select_refine_envelope_exact
+    from child_native_selection import select_refine_segment_envelope
 except ModuleNotFoundError:
     from tests.candidate_certificate.child_native_selection import (
-        select_refine_envelope_exact,
+        select_refine_segment_envelope,
     )
 
 OVERLOAD_MUTATIONS = (
@@ -26,17 +26,17 @@ OVERLOAD_MUTATIONS = (
 
 
 DIAGNOSTIC = (
-    "child native dependency: refine_envelope_exact overload declarations changed"
+    "child native dependency: refine_segment_envelope overload declarations changed"
 )
 
 
 def _alter_overload(*, tree: ast.Module, mutation: str, checker: ModuleType) -> None:
     """Change one explicit ordered stub, name binding or runtime decoration."""
-    runtime = select_refine_envelope_exact(tree=tree, checker=checker)
+    runtime = select_refine_segment_envelope(tree=tree, checker=checker)
     functions = [
         node
         for node in tree.body
-        if isinstance(node, ast.FunctionDef) and node.name == "refine_envelope_exact"
+        if isinstance(node, ast.FunctionDef) and node.name == "refine_segment_envelope"
     ]
     if mutation == "missing_stub":
         tree.body.remove(functions[0])
@@ -50,7 +50,7 @@ def _alter_overload(*, tree: ast.Module, mutation: str, checker: ModuleType) -> 
     elif mutation == "runtime_decorator":
         runtime.decorator_list.append(ast.Name(id="property", ctx=ast.Load()))
     elif mutation == "extra_function_binding":
-        tree.body.extend(ast.parse("refine_envelope_exact = None").body)
+        tree.body.extend(ast.parse("refine_segment_envelope = None").body)
     elif mutation == "overload_rebinding":
         tree.body.extend(ast.parse("overload = None").body)
     else:
@@ -94,7 +94,7 @@ def child_native_mutation_specs(
         tree = ast.parse(original, filename=source)
         _alter_overload(tree=tree, mutation=mutation, checker=checker)
         try:
-            select_refine_envelope_exact(tree=tree, checker=checker)
+            select_refine_segment_envelope(tree=tree, checker=checker)
         except ValueError:
             pass
         else:

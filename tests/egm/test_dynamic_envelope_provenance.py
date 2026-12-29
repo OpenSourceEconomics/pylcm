@@ -247,6 +247,8 @@ def test_known_economic_value_does_not_invalidate_finite_owned_geometry() -> Non
         solver=_solver(), n_refined=16, publish_provenance=True
     )(**_crossing_candidates())
     refined = refined._replace(value=refined.value.at[3].set(-jnp.inf))
-    result = _bracket_from_owned_row(refined=refined, x_query=jnp.asarray(0.5))
+    result = _bracket_from_owned_row(
+        arithmetic="certified", refined=refined, x_query=jnp.asarray(0.5)
+    )
     assert bool(result.read_supported)
     assert not bool(getattr(result, "construction_invalid", jnp.asarray(a=False)))

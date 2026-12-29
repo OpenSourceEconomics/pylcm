@@ -95,7 +95,7 @@ try:
         child_native_mutation_specs as _child_native_control_specs,
     )
     from child_native_selection import (
-        select_refine_envelope_exact as _select_refine_envelope_exact,
+        select_refine_segment_envelope as _select_refine_segment_envelope,
     )
 except ModuleNotFoundError:
     from tests.candidate_certificate.child_native_controls import (
@@ -105,7 +105,7 @@ except ModuleNotFoundError:
         child_native_mutation_specs as _child_native_control_specs,
     )
     from tests.candidate_certificate.child_native_selection import (
-        select_refine_envelope_exact as _select_refine_envelope_exact,
+        select_refine_segment_envelope as _select_refine_segment_envelope,
     )
 
 
@@ -535,13 +535,13 @@ _SOURCE_SEALS = {
     "src/_lcm/egm/dcegm_query.py": "7c7748a0b7b86918baf8f86050e804b66ccb12ea9891ff4448a3f82d48195ee6",
     "src/_lcm/egm/dcegm_query_model.py": "8349c9dee2885bec27960966d51a444625c161634289d1535b5989f2ba011dea",
     "src/_lcm/egm/regime_introspection.py": "57c992195a5bebffa5400fefafc60477777975c7aace6f95c6e4918ea3632b4a",
-    "src/_lcm/egm/step.py": "2537938a54a37042675d3a3ea0acf8ef2405bb558d8bbe55e6a3df26a7ec2678",
+    "src/_lcm/egm/step.py": "db689919c31703d418b8b04c2bb4297cbe299a7ecedf251f8c15159886541ce2",
     "src/_lcm/egm/step_core.py": "db4d6848a5e5b2ad1bbee21b01b0e76f074e86ba23c7c76a5ce5a4c07b7d393f",
-    "src/_lcm/solution/dcegm.py": "b5ad34d170126ad148c4559a3af06c93bf5c8ededb946625ae8216cdc73c99ff",
+    "src/_lcm/solution/dcegm.py": "67a604add0ec974250761acffc04d85398b42f9dc9f6126dcb391df2c0434222",
     DECOUPLED_BOUND_SOURCE: "f9927d628b935c996d7f30cb42a4b53872f962f70a22fb579866c2fe3b999598",
     S03_EULER_SOURCE: "0f614b606622bc84b2d3c4ffe9efcb7d8283da7a46eab9404bbfe2397a20aead",
     S03_DECLARED_LAW_SOURCE: "acbb09dfb7a8a660a31c8bd42e68951fc71767557ab2ffc6e9015a2b6d5f9c05",
-    S03_INTERP_SOURCE: "72026843e75082b4b47617d61d002196936d5ba685288e8e39d80d869e059d90",
+    S03_INTERP_SOURCE: "1710e72ee61dacef6c1df810ecde37cd6cea0f1accce787ec48dc83bfcd74bea",
     S03_NUMERIC_INVERSE_SOURCE: "18372c249ded7198a8e88a4c265849164b1e2143fe0c52517ebf2d1352cd6c83",
     S03_ONE_ASSET_STEP_SOURCE: "1614a0d314df523668cdfed12c7f459694f1096e50aec5e5a3e26d60f09dbb8e",
     S03_PREFERENCES_SOURCE: "26f836c3244bcb5fb627c73f5434645b6be759b6cbee125adfb09cfcf657bb10",
@@ -631,7 +631,7 @@ _SOURCE_SEALS = {
     ARGMAX_SOURCE: "d110623adba4f8971c670b3f5bdd707f0f7971593cf2838698aab1b3afdef639",
     COLLECTIVE_SOURCE: "d8609a22ee44ed526e351ee4d51d0ca0e8f7252d0347c4a0009e5e97a988d965",
     MAX_Q_SOURCE: "c05ef6a5507ea63cd1a6e150c85baed0b08adeea66c17c1b6a81807538702066",
-    PROCESSING_SOURCE: "5fca5d7ff0940cf1610931a62fd68bed22c5074cf542efd08e7289b84c05046c",
+    PROCESSING_SOURCE: "7a79904c3fabb8f20a16ec75a7b1e2595dceda8d13e8d32554fd6d4f48814e22",
     GRID_SEARCH_SOURCE: "c3baaad2e9045e6bc9261b3c1b189bf429c231b06651616eb2e131498936b299",
     CORE_PROGRAM_SOURCE: "4a40303ebf8c6c0cf40ffebc71ed9b95640474bfe0592e71b9cebe7104885fce",
     OUTPUT_LAYOUT_SOURCE: "5dd4059ba1cf83c61318707ff041c13b92e0e1461ff3e38a64e83b53c786e422",
@@ -651,7 +651,7 @@ _SOURCE_SEALS = {
     SIMULATION_SOURCE: "b7c7c32538a8b11f74c0c8acee20715027c62bf04e70b3202547b792ab7fbba6",
     SIMULATION_TRANSITIONS_SOURCE: "b929b7e392b835cce75a45734bd3efe4232b52d812f409342544772f42297e0d",
     SIMULATION_COMPILE_SOURCE: "06cca5a2d43937a2599422d37ef2de036df412586d05d63fa1d214686f44014a",
-    MODEL_SOURCE: "87c587894c8fda3d9e804da1b0f9e4194b208bb6f8b7cf5b23816c39663e7aa5",
+    MODEL_SOURCE: "3ff4daf8df8590aff7e733e3e715b0ca1d87bd10c92b6136f41beee8eb947979",
     SOLVER_API_SOURCE: "85b8053939dbfbd2f8967c13c082992051fc77fdc87e92a09a3a2ba8985e795c",
     BACKWARD_INDUCTION_SOURCE: "240425cbf1af8a320d9a058d9da19eac04dd5c4720bf0b9af1d768030c8c5e65",
     PERIOD_REPLAY_SOURCE: "087f1ea4371cdce7c20881dfd1d947db2be6d16b29026a6bd6414721f33d7d01",
@@ -684,10 +684,10 @@ _SOURCE_SEALS = {
     NAMESPACE_SOURCE: "a2827add5fb22c8bbee45126cd0de2159b141ca4b0b032d2f112a7902112cc38",
     PANDAS_UTILS_SOURCE: "63113ab6f7b1a452653585106acb65e9f3c7896781ce927ad859156c094c4938",
     MODEL_PROCESSING_SOURCE: "afb3b46a946665e63fea972d14bbfbcd4b8dee3c747374d108208de0f4e8bb9b",
-    "src/_lcm/egm/upper_envelope/__init__.py": "466172d8c71eb89474ac36dd26b68654e55acc3448c3254af7a6c84a3b5898d0",
-    "src/_lcm/egm/upper_envelope/segment_envelope.py": "b0a9e1cdf7b254aafbfe88873261fca29eb0e19218c96ced0dff29efdbd3ee33",
+    "src/_lcm/egm/upper_envelope/__init__.py": "12486bc501c8bb9ff6d9d4646388746d24f57672efc05687514cf3c9936512f7",
+    "src/_lcm/egm/upper_envelope/segment_envelope.py": "3849e776b136c7371eb713d93cdae6f4213f0c1f481d5dabd9c01fdf9e03b3fd",
     "src/_lcm/egm/nested_floor.py": "b690f333c14883c7eabd04ad5b40de56ac2ff9d00cea9549dbf24f43e3b5ce78",
-    "src/_lcm/egm/finite_negm_query.py": "670cf999d32dfb21084dc99d1845b17d7a0cbd9f81ae9c1485fdc73d4c1a0fc6",
+    "src/_lcm/egm/finite_negm_query.py": "32b7232f25d0f156a2f967a9ece92c8bb76716455834cacc09305ea16826c25b",
     "src/_lcm/egm/adaptive_nbegm_producer.py": "5f4c7e82bcdce186014dc413f6c32a7b931a58694641ecdbed56f3c1dad69c46",
     "src/_lcm/egm/nbegm_query_model.py": "dd99f550221ba97e2f4aa0984a0337a006ad78ab10e8f15a7669f33ddb2e741c",
     "src/_lcm/egm/nbegm_query.py": "4f1ff13c4b89580e265e1cbabacc00175fc774b04ebc7860dfc002a7e33a55b3",
@@ -743,12 +743,12 @@ class DirectMutationControls(TypedDict):
 
 
 def _child_native_errors(tree: ast.Module) -> list[str]:
-    """Check the overload declarations of `refine_envelope_exact`."""
+    """Check the overload declarations of `refine_segment_envelope`."""
     try:
-        _select_refine_envelope_exact(tree=tree, checker=sys.modules[__name__])
+        _select_refine_segment_envelope(tree=tree, checker=sys.modules[__name__])
     except ValueError:
         return [
-            "child native dependency: refine_envelope_exact overload declarations changed"
+            "child native dependency: refine_segment_envelope overload declarations changed"
         ]
     return []
 

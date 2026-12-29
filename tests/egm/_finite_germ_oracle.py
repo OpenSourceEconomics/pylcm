@@ -5,7 +5,7 @@ import numpy as np
 
 from _lcm.egm.upper_envelope.segment_envelope import (
     OwnedEnvelope,
-    refine_envelope_exact,
+    refine_segment_envelope,
 )
 from lcm.typing import ContinuousAction, ContinuousState, FloatND
 
@@ -64,7 +64,8 @@ def _terminal(*, liquid: ContinuousState, stock: ContinuousState) -> FloatND:
 def _emitted_row(*, capacity: int, empty: bool) -> OwnedEnvelope:
     """Use native provenance emission for a supplied original two-candidate link."""
     missing = jnp.asarray([jnp.nan, jnp.nan])
-    result = refine_envelope_exact(
+    result = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=missing if empty else jnp.asarray([1.0, 1.5]),
         policy=missing if empty else jnp.asarray([0.875, 1.25]),
         value=missing if empty else jnp.asarray([-37.0 / 128.0, 29.0 / 128.0]),

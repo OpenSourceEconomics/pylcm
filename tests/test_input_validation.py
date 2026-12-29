@@ -19,7 +19,13 @@ from pydantic import ValidationError
 from _lcm.egm.branch_aggregation import UniformObservedFixedCost
 from _lcm.egm.outer_search import AdaptiveOuterMesh
 from _lcm.input_validation import format_validation_error
-from _lcm.solution.dcegm import DCEGM, ExactEnvelope, FUESEnvelope, RFCEnvelope
+from _lcm.solution.dcegm import (
+    DCEGM,
+    ExactEnvelope,
+    FUESEnvelope,
+    RFCEnvelope,
+    SegmentEnvelope,
+)
 from _lcm.time import Stages
 from lcm import (
     AdditiveShockTransition,
@@ -79,7 +85,8 @@ from lcm.typing import (
 _GRID = LinSpacedGrid(start=0.0, stop=1.0, n_points=5)
 
 type _Built = (
-    ExactEnvelope
+    SegmentEnvelope
+    | ExactEnvelope
     | FUESEnvelope
     | RFCEnvelope
     | DCEGM
@@ -143,6 +150,9 @@ _FLOAT_OPTIONS = (
 
 # Every migrated count, with the error a refused value raises.
 _COUNT_OPTIONS = (
+    pytest.param(
+        SegmentEnvelope, {}, "max_runs", RegimeInitializationError, id="segment"
+    ),
     pytest.param(ExactEnvelope, {}, "max_runs", RegimeInitializationError, id="exact"),
     pytest.param(RFCEnvelope, {}, "search_radius", RegimeInitializationError, id="rfc"),
     pytest.param(
@@ -224,7 +234,14 @@ def test_count_option_refuses_anything_but_an_exact_int(
 
 @pytest.mark.parametrize(
     "record",
-    [ExactEnvelope, FUESEnvelope, RFCEnvelope, WidthSearchPolicy, ExecutionConfig],
+    [
+        SegmentEnvelope,
+        ExactEnvelope,
+        FUESEnvelope,
+        RFCEnvelope,
+        WidthSearchPolicy,
+        ExecutionConfig,
+    ],
 )
 def test_record_defaults_pass_their_own_validation(*, record: _Record) -> None:
     """Defaults are validated like supplied values and construct a record."""
@@ -267,7 +284,8 @@ def test_ordinary_functions_keep_beartype_checking() -> None:
 
 
 @pytest.mark.parametrize(
-    "record", [ExactEnvelope, FUESEnvelope, RFCEnvelope, ExecutionConfig]
+    "record",
+    [SegmentEnvelope, ExactEnvelope, FUESEnvelope, RFCEnvelope, ExecutionConfig],
 )
 def test_record_is_frozen(*, record: _Record) -> None:
     instance = record()

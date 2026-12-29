@@ -18,7 +18,7 @@ from _lcm.egm.query_data import EGMQueryData, QueryNodeKind
 from _lcm.egm.upper_envelope.segment_envelope import (
     DEFAULT_MAX_RUNS,
     OwnedEnvelope,
-    refine_envelope_exact,
+    refine_segment_envelope,
 )
 from lcm.typing import FloatND
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
@@ -35,7 +35,8 @@ def _emit(
     """Emit source provenance for a monotone component geometry."""
     assert len(coordinates) == len(values) == len(marginals)
     savings = jnp.linspace(0.125, 0.25, len(coordinates))
-    emitted = refine_envelope_exact(
+    emitted = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray(coordinates),
         policy=jnp.asarray(coordinates) - savings,
         value=jnp.asarray(values),
@@ -70,7 +71,12 @@ def _emit(
 
 
 def _read(
-    *, row: OwnedEnvelope, marginal: FloatND, data: EGMQueryData, coordinate: float
+    *,
+    row: OwnedEnvelope,
+    marginal: FloatND,
+    data: EGMQueryData,
+    coordinate: float,
+    side_is_row_side: bool = True,
 ) -> _FiniteRowRead:
     return _read_finite_native_row(
         coordinate=jnp.asarray(coordinate),
@@ -79,7 +85,7 @@ def _read(
         marginal=marginal,
         data=data,
         owner_capacity=DEFAULT_MAX_RUNS,
-        side_is_row_side=True,
+        side_is_row_side=side_is_row_side,
     )
 
 
@@ -113,7 +119,8 @@ def test_owned_quadratic_sides_at_nodes_and_clamp(
 
 def test_duplicate_keeps_each_actual_side_record() -> None:
     """A native discontinuity keeps its own left and right line and marginal."""
-    emitted = refine_envelope_exact(
+    emitted = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray([0.0, 1.0, 0.0, 2.0]),
         policy=jnp.asarray([0.0, 0.5, 0.0, 1.0]),
         value=jnp.asarray([0.0, 2.0, 0.0, 1.0]),
@@ -173,7 +180,7 @@ def test_single_record_has_no_left_side_and_independent_economic_marginal() -> N
         coordinates=(1.0, 2.0), values=(0.0, 1.0), marginals=(2.0, 2.0)
     )
     # This component truncates a genuine native record; it is not a claim that
-    # refine_envelope_exact publishes singleton runs as supported intervals.
+    # refine_segment_envelope publishes singleton runs as supported intervals.
     live = jnp.arange(8) == 0
     row = emitted._replace(
         grid=jnp.where(live, emitted.grid, jnp.nan),
@@ -209,6 +216,52 @@ def _profile(raw: _FiniteRowRead) -> _FiniteOuterProfile:
         invalid_corner=jnp.asarray(a=False),
         paired_marginal_read=False,
     )
+
+
+@pytest.mark.parametrize("side_is_row_side", [False, True])
+@pytest.mark.parametrize("label", [-1, 1])
+def test_a_label_inside_one_wealth_node_does_not_close_a_side_of_the_row(
+    *, label: int, side_is_row_side: bool
+) -> None:
+    """Both sides of an inner node stay open unless the label belongs to the row."""
+    row, marginal, data = _emit(
+        coordinates=(1.0, 2.0, 3.0), values=(0.0, 1.0, 4.0), marginals=(0.0, 2.0, 4.0)
+    )
+    profile = _profile(
+        _read(
+            row=row,
+            marginal=marginal,
+            data=replace(data, side_id=data.side_id.at[1].set(label)),
+            coordinate=2.0,
+            side_is_row_side=side_is_row_side,
+        )
+    )
+    assert bool(profile.right.dead) is (side_is_row_side and label == -1)
+    assert bool(profile.left.dead) is (side_is_row_side and label == 1)
+
+
+@pytest.mark.parametrize("label", [-1, 0])
+def test_a_wealth_node_before_a_hole_is_read_from_its_left_side(*, label: int) -> None:
+    """Where the next wealth node is infeasible, the right side has no marginal."""
+    row, marginal, data = _emit(
+        coordinates=(1.0, 2.0, 3.0), values=(0.0, 1.0, 4.0), marginals=(0.0, 2.0, 4.0)
+    )
+    profile = _profile(
+        _read(
+            row=row,
+            marginal=marginal,
+            data=replace(
+                data,
+                side_id=data.side_id.at[1].set(label),
+                link_valid=data.link_valid.at[1].set(False),
+            ),
+            coordinate=2.0,
+            side_is_row_side=False,
+        )
+    )
+    assert bool(profile.right.supported)
+    assert bool(profile.right.dead)
+    assert not bool(profile.left.dead)
 
 
 @pytest.mark.parametrize("increasing", [False, True])

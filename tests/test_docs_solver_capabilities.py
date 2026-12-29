@@ -20,6 +20,7 @@ from lcm.solvers import (
     FiniteOuterGrid,
     FUESEnvelope,
     GridSearch,
+    SegmentEnvelope,
     Solver,
 )
 
@@ -116,12 +117,13 @@ def test_solver_requires_explicit_capability_metadata() -> None:
 
 
 @pytest.mark.parametrize(
-    ("envelope", "expected"), [(ExactEnvelope(), True), (FUESEnvelope(), False)]
+    ("envelope", "expected"),
+    [(SegmentEnvelope(), True), (ExactEnvelope(), True), (FUESEnvelope(), False)],
 )
 def test_dcegm_envelope_axis_follows_the_selected_backend(
-    *, envelope: ExactEnvelope | FUESEnvelope, expected: bool
+    *, envelope: SegmentEnvelope | ExactEnvelope | FUESEnvelope, expected: bool
 ) -> None:
-    """Only the exact backend advertises envelope-cell tiling."""
+    """Only the segment envelopes advertise envelope-cell tiling."""
     cap = DCEGM(savings_grid=_GRID, envelope=envelope).capabilities
     assert ("envelope_cell" in cap.axis_names) is expected
 
