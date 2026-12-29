@@ -16,6 +16,7 @@ from numpy.typing import NDArray
 import lcm
 import tests.conftest
 from _lcm import policy_queries
+from _lcm.dtypes import canonical_float_dtype
 from _lcm.policy_queries import QueryNode
 from _lcm.regime_building.Q_and_F import EvaluatedQAndF
 from _lcm.typing import QueryArguments
@@ -123,6 +124,10 @@ def _outside() -> float:
     return 0.0
 
 
+def _outside_of_one() -> float:
+    return 1.0
+
+
 def _reference_node(
     *,
     values: tuple[tuple[int, int], ...],
@@ -159,13 +164,15 @@ def _model(
     execution_config: ExecutionConfig | None = None,
     mu_law: Callable[..., IntND] | None = None,
     values_if_lucky: tuple[tuple[int, int], ...] | None = None,
+    luck_probs: tuple[float, float] = _LUCK_PROBS,
+    outside: Callable[[], float] = _outside,
 ) -> Model:
     shocks = (
         {}
         if values_if_lucky is None
         else {
             "luck": ShockGroup(
-                shocks={"luck": Discrete(categories=_Luck, probs=_LUCK_PROBS)}
+                shocks={"luck": Discrete(categories=_Luck, probs=luck_probs)}
             )
         }
     )
@@ -211,8 +218,8 @@ def _model(
                     },
                 ),
             ),
-            "single_f": Regime(functions={"utility": _outside}),
-            "single_m": Regime(functions={"utility": _outside}),
+            "single_f": Regime(functions={"utility": outside}),
+            "single_m": Regime(functions={"utility": outside}),
             **(
                 {
                     "done": Regime(
@@ -656,6 +663,26 @@ def test_a_simulated_couple_moves_its_weight_given_the_shock_it_observes() -> No
     together = (frame["regime_name"] == "couple").to_numpy()
     assert together.tolist() == [node is not None for node in want]
     assert frame["mu"][together].tolist() == [node for node in want if node is not None]
+    assert frame["choice"][together].tolist() == frame["mu"][together].tolist()
+
+
+def test_an_indifferent_couple_stays_together_given_the_shock_it_observes() -> None:
+    """The member compares the value given the shock, whatever the probabilities sum to.
+
+    The wife gets 1 in the couple and 1 alone. The probabilities add up to slightly
+    less than one, within the rounding that `Discrete` accepts.
+    """
+    values = ((1, 2),) * 4
+    slightly_less = 0.5 - 4 * float(jnp.finfo(canonical_float_dtype()).eps)
+    solution = _model(
+        values=values,
+        values_if_lucky=values,
+        luck_probs=(0.5, slightly_less),
+        outside=_outside_of_one,
+    ).solve(params={}, log_level="off")
+    np.testing.assert_array_almost_equal(
+        solution.values[0]["couple"], np.asarray(values), decimal=DECIMAL_PRECISION
+    )
 
 
 def test_a_solve_evaluates_the_couple_as_often_with_eight_weights_as_with_four(
