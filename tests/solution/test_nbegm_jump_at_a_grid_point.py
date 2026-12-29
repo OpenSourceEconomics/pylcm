@@ -941,9 +941,13 @@ def test_another_nbegm_regime_saves_into_a_narrow_transfer_of_the_next(
 @pytest.mark.parametrize(
     ("kinds", "cut", "declared", "savings", "noise"),
     [
-        # Grid points of the next regime are at 9.075 and 9.3125.
+        # Grid points of the next regime are at 9.075, 9.3125 and 10.5.
         pytest.param(("jump", "continuous_kink"), 9.13, 9.13, 9.19, None, id="kink"),
         pytest.param(("jump",), 9.2, 5.0, 9.2, _NOISE, id="shock"),
+        # Both regimes declare the jump.
+        pytest.param(("jump",), 10.5, 10.5, 10.5, _NOISE, id="shared jump"),
+        pytest.param(("jump",), 10.5, 10.5, 10.6, _NOISE, id="above shared jump"),
+        pytest.param(("jump",), 10.55, 10.55, 10.6, _NOISE, id="shared jump off grid"),
     ],
 )
 def test_savings_next_to_a_jump_get_the_value_of_the_right_side(

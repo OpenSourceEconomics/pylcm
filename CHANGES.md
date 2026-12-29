@@ -46,6 +46,10 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   jump and a kink within about one grid cell of liquid wealth above it, saving exactly up
   to the jump got the value of the next grid point. Values were too high. Models without a
   kink next to a jump keep their values.
+- **Values were too low if two regimes in a row declare the same jump.** This concerns an
+  `NBEGM` regime whose only state is liquid wealth, followed by an `NBEGM` regime with a
+  further state or a shock. Just above the jump, up to the next grid point, the first
+  regime read values that were partly from below the jump. Solve such models again.
 - With a discrete action and no state besides liquid wealth, `solve` stopped with an
   error about the shape of `next_liquid_grid` if the borrowing limit was a function and
   two such decisions followed each other. It now solves the model.

@@ -84,3 +84,27 @@ def test_limit_from_above_extrapolates_from_two_in_interval_nodes() -> None:
         )
     )
     np.testing.assert_allclose(above, -0.5, atol=1e-12)
+
+
+def test_the_limit_on_a_node_with_both_sides_is_the_value_of_the_own_side() -> None:
+    """A row that holds a jump repeats the node: the lower side, then the upper."""
+    grid = jnp.array([9.0, 10.0, 10.5, 10.5, 11.0, 12.0])
+    values = jnp.array([0.0, 1.0, 2.0, 10.0, 11.0, 12.0])
+    limit = jnp.asarray(10.5)
+    below = _bounded_limit_below(
+        grid=grid,
+        values=values,
+        limit=limit,
+        prev_limit=None,
+        n=6,
+        owns_limit_node=True,
+    )
+    above = _bounded_limit_above(
+        grid=grid,
+        values=values,
+        limit=limit,
+        next_limit=None,
+        n=6,
+        owns_limit_node=True,
+    )
+    assert (float(below), float(above)) == (2.0, 10.0)
