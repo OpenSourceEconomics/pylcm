@@ -14,7 +14,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from _lcm.egm.upper_envelope.segment_envelope import refine_segment_envelope
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 from tests.solution._rational_segment_oracle import Branch, exact_envelope
 
@@ -31,8 +31,8 @@ def _refine(
     n_refined: int = 64,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
     out_grid, out_policy, out_value, n_kept = jax.jit(
-        lambda g, p, v: refine_envelope_exact(
-            endog_grid=g, policy=p, value=v, n_refined=n_refined
+        lambda g, p, v: refine_segment_envelope(
+            arithmetic="certified", endog_grid=g, policy=p, value=v, n_refined=n_refined
         )
     )(jnp.asarray(grid), jnp.asarray(policy), jnp.asarray(value))
     keep = int(n_kept)
@@ -118,8 +118,8 @@ def test_a_single_concave_branch_passes_through_unchanged() -> None:
 def test_the_refined_row_is_weakly_ascending_and_nan_padded() -> None:
     """The published row keeps the envelope's grid order and pads the tail."""
     out_grid, _, _, n_kept = jax.jit(
-        lambda g, p, v: refine_envelope_exact(
-            endog_grid=g, policy=p, value=v, n_refined=64
+        lambda g, p, v: refine_segment_envelope(
+            arithmetic="certified", endog_grid=g, policy=p, value=v, n_refined=64
         )
     )(jnp.asarray(F1_GRID), jnp.asarray(F1_POLICY), jnp.asarray(F1_VALUE))
     keep = int(n_kept)
@@ -189,7 +189,8 @@ def test_a_crossing_rounding_onto_a_node_still_hands_over() -> None:
         -0.10228848457336426,
         -0.09870101511478424,
     ]
-    out_grid, out_policy, _out_value, n_kept = refine_envelope_exact(
+    out_grid, out_policy, _out_value, n_kept = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray(grid),
         policy=jnp.asarray(policy),
         value=jnp.asarray(value),
@@ -213,7 +214,8 @@ def test_a_chain_folding_past_the_capacity_poisons_the_row() -> None:
     n_refined = 64
     # Five upward runs separated by four folds; four of them cover (13, 14).
     grid = [10.0, 14.0, 11.0, 17.0, 12.0, 20.0, 13.0, 23.0, 15.0, 26.0]
-    out_grid, _out_policy, _out_value, n_kept = refine_envelope_exact(
+    out_grid, _out_policy, _out_value, n_kept = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray(grid),
         policy=jnp.asarray([1.0] * len(grid)),
         value=jnp.asarray([float(i) for i in range(len(grid))]),
@@ -227,7 +229,8 @@ def test_a_chain_folding_past_the_capacity_poisons_the_row() -> None:
 def _refine_at_capacity(
     *, grid: list[float], value: list[float], max_runs: int
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
-    out_grid, out_policy, out_value, n_kept = refine_envelope_exact(
+    out_grid, out_policy, out_value, n_kept = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray(grid),
         policy=jnp.asarray(grid),
         value=jnp.asarray(value),
@@ -287,7 +290,8 @@ def test_a_backward_stretch_does_not_crowd_a_later_run_out_of_the_capacity() -> 
 def test_a_chain_within_the_capacity_publishes_an_envelope() -> None:
     """The same chain refines normally once the capacity covers its branches."""
     grid = [10.0, 14.0, 11.0, 17.0, 12.0, 20.0, 13.0, 23.0, 15.0, 26.0]
-    _out_grid, _out_policy, _out_value, n_kept = refine_envelope_exact(
+    _out_grid, _out_policy, _out_value, n_kept = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray(grid),
         policy=jnp.asarray([1.0] * len(grid)),
         value=jnp.asarray([float(i) for i in range(len(grid))]),
@@ -304,8 +308,8 @@ def test_refinement_is_vmap_compatible() -> None:
     values = jnp.array([F1_VALUE, F1_VALUE])
     batched = jax.jit(
         jax.vmap(
-            lambda g, p, v: refine_envelope_exact(
-                endog_grid=g, policy=p, value=v, n_refined=64
+            lambda g, p, v: refine_segment_envelope(
+                arithmetic="certified", endog_grid=g, policy=p, value=v, n_refined=64
             )
         )
     )

@@ -25,7 +25,7 @@ from _lcm.egm.upper_envelope.fues import (
     _reduce_coincident_groups,
     refine_envelope,
 )
-from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from _lcm.egm.upper_envelope.segment_envelope import refine_segment_envelope
 from lcm.typing import Float1D, ScalarFloat
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, X64_ENABLED
 
@@ -484,8 +484,12 @@ def test_exact_resolves_the_coincident_interval_ownership() -> None:
     policy = jnp.asarray([8.0, 8.0, 4.0, 4.0, 4.0])
     value = jnp.asarray([4.875, 5.0, 4.76, 5.01, 5.26])
 
-    g, p, v, _ = refine_envelope_exact(
-        endog_grid=grid, policy=policy, value=value, n_refined=12
+    g, p, v, _ = refine_segment_envelope(
+        arithmetic="certified",
+        endog_grid=grid,
+        policy=policy,
+        value=value,
+        n_refined=12,
     )
     kept = _kept_records(grid=g, policy=p, value=v)
     np.testing.assert_allclose(

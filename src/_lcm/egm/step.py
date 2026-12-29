@@ -194,6 +194,7 @@ from _lcm.solution.contract import one_member_utility_name
 from _lcm.solution.dcegm import (
     EGMStepBuild,
     ExactEnvelope,
+    SegmentEnvelope,
     _BoundDCEGM,
     _DCEGMStepOutput,
     _NestedDCEGMStepChannels,
@@ -536,7 +537,7 @@ def build_egm_step_functions(
                     in dict(query_model.authority.evaluator_inputs)[purpose]
                 )
                 if isinstance(query_model, DCEGMQueryModel)
-                and isinstance(solver.envelope, ExactEnvelope)
+                and isinstance(solver.envelope, SegmentEnvelope | ExactEnvelope)
                 else frozenset()
             ),
         )
@@ -615,7 +616,7 @@ def build_egm_step_functions(
         euler_point_extent=n_euler_nodes if asset_row_mode else 0,
         envelope_cell_extent=(
             solver.n_constrained_points + n_savings_nodes - 1
-            if isinstance(solver.envelope, ExactEnvelope)
+            if isinstance(solver.envelope, SegmentEnvelope | ExactEnvelope)
             else 0
         ),
     )
@@ -1373,7 +1374,7 @@ def _build_kernel_pieces(
         _retain_nested_feasibility=solver._retain_nested_feasibility,  # noqa: SLF001
         _negm_current_publication=(
             solver._negm_current_publication  # noqa: SLF001
-            and isinstance(solver.envelope, ExactEnvelope)
+            and isinstance(solver.envelope, SegmentEnvelope | ExactEnvelope)
             and not asset_row_mode
         ),
         lower_func=(

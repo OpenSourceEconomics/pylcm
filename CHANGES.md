@@ -5,6 +5,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `DCEGM` and `NEGM` compare candidates in the working precision by default
+
+- The new `SegmentEnvelope` is the default envelope of `DCEGM` and `NEGM`. It builds the
+  same envelope as `ExactEnvelope`, the default so far, but compares candidates in the
+  working precision and not exactly. Values agree up to rounding. At an exact tie, or a
+  tie up to rounding, the policy can be the other candidate's.
+- Repeated solves are faster on the CPU, and the default no longer needs the compiled
+  kernel.
+- `envelope=ExactEnvelope()` gives the previous behaviour. Solutions saved with the old
+  default load only in a model that sets it.
+
 ### `NBEGM` compares candidates by their value only
 
 - With the default `envelope_arithmetic="ordinary"`, `NBEGM` now takes the candidate with

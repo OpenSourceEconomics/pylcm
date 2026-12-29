@@ -18,7 +18,7 @@ from _lcm.egm.query_data import EGMQueryData, QueryNodeKind
 from _lcm.egm.upper_envelope.segment_envelope import (
     DEFAULT_MAX_RUNS,
     OwnedEnvelope,
-    refine_envelope_exact,
+    refine_segment_envelope,
 )
 from lcm.typing import FloatND
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
@@ -35,7 +35,8 @@ def _emit(
     """Emit source provenance for a monotone component geometry."""
     assert len(coordinates) == len(values) == len(marginals)
     savings = jnp.linspace(0.125, 0.25, len(coordinates))
-    emitted = refine_envelope_exact(
+    emitted = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray(coordinates),
         policy=jnp.asarray(coordinates) - savings,
         value=jnp.asarray(values),
@@ -113,7 +114,8 @@ def test_owned_quadratic_sides_at_nodes_and_clamp(
 
 def test_duplicate_keeps_each_actual_side_record() -> None:
     """A native discontinuity keeps its own left and right line and marginal."""
-    emitted = refine_envelope_exact(
+    emitted = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray([0.0, 1.0, 0.0, 2.0]),
         policy=jnp.asarray([0.0, 0.5, 0.0, 1.0]),
         value=jnp.asarray([0.0, 2.0, 0.0, 1.0]),
@@ -173,7 +175,7 @@ def test_single_record_has_no_left_side_and_independent_economic_marginal() -> N
         coordinates=(1.0, 2.0), values=(0.0, 1.0), marginals=(2.0, 2.0)
     )
     # This component truncates a genuine native record; it is not a claim that
-    # refine_envelope_exact publishes singleton runs as supported intervals.
+    # refine_segment_envelope publishes singleton runs as supported intervals.
     live = jnp.arange(8) == 0
     row = emitted._replace(
         grid=jnp.where(live, emitted.grid, jnp.nan),

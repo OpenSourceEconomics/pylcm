@@ -28,10 +28,10 @@ from lcm.exceptions import RegimeInitializationError
 from lcm.regime import RegimeReplacement
 from lcm.solvers import (
     DCEGM,
-    ExactEnvelope,
     FUESEnvelope,
     GridSearch,
     LTMEnvelope,
+    SegmentEnvelope,
     Solver,
 )
 from lcm_examples.iskhakov_et_al_2017 import (
@@ -107,7 +107,7 @@ def test_dcegm_config_constructs() -> None:
     cfg = _valid_dcegm()
     assert cfg.savings_grid is WEALTH_GRID
     assert not hasattr(cfg, "continuous_state")
-    assert isinstance(cfg.envelope, ExactEnvelope)
+    assert isinstance(cfg.envelope, SegmentEnvelope)
     assert cfg.envelope.max_runs == 24
 
 

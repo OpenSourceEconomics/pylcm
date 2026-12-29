@@ -18,7 +18,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from _lcm.egm.upper_envelope.segment_envelope import refine_segment_envelope
 from lcm.typing import Float1D, ScalarInt
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 
@@ -33,7 +33,8 @@ _N_REFINED = 24
 def _refine(
     *, grid: Sequence[float], value: Sequence[float], policy: Sequence[float]
 ) -> tuple[Float1D, Float1D, Float1D, ScalarInt]:
-    return refine_envelope_exact(
+    return refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray(grid),
         policy=jnp.asarray(policy),
         value=jnp.asarray(value),

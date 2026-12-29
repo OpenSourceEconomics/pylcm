@@ -51,6 +51,7 @@ def test_a_vmapped_hull_lowers_to_one_custom_call() -> None:
     resolve = jax.jit(
         jax.vmap(
             lambda left, right, grid, value: hull_owners(
+                arithmetic="certified",
                 left=left,
                 right=right,
                 live=jnp.asarray([True, True]),
@@ -88,6 +89,7 @@ def test_cell_hull_resolves_a_handover_at_the_bottom_of_the_range() -> None:
 
     solve_cell = jax.jit(
         lambda grid, value: hull_owners(
+            arithmetic="certified",
             left=jnp.asarray(0.0, dtype=jax_dtype),
             right=jnp.asarray(1.0, dtype=jax_dtype),
             live=jnp.asarray([True, True]),

@@ -341,8 +341,8 @@ def build_dcegm_model(
     The default reproduces the fixture run's pinned uniform grid; a grid
     clustered toward the borrowing limit resolves the low-wealth region the
     uniform grid cannot. `envelope=None` retains `DCEGM_SOLVER`'s `RFCEnvelope`,
-    which compiles faster than pylcm's `ExactEnvelope` default; a test that needs
-    the exact backend passes it explicitly.
+    which compiles faster than pylcm's `SegmentEnvelope` default; a test that needs
+    another backend passes it explicitly.
     """
     solver = dataclasses.replace(DCEGM_SOLVER, savings_grid=savings_grid)
     if envelope is not None:

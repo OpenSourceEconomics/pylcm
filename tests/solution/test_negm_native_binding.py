@@ -11,7 +11,7 @@ from jax.typing import ArrayLike
 
 from _lcm.egm.interp import interp_on_padded_grid
 from _lcm.egm.step_core import _refined_rows
-from _lcm.egm.upper_envelope import _exact_backend, segment_envelope
+from _lcm.egm.upper_envelope import _segment_backend, segment_envelope
 from lcm.solvers import ExactEnvelope
 from lcm.typing import Float1D, ScalarInt
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
@@ -47,7 +47,8 @@ def _refine(
     """Compare the same exact native emission with classification off and on."""
     grid, policy, value = jnp.asarray(grid), jnp.asarray(policy), jnp.asarray(value)
     ordinary = jax.jit(
-        lambda g, p, v: segment_envelope.refine_envelope_exact(
+        lambda g, p, v: segment_envelope.refine_segment_envelope(
+            arithmetic="certified",
             endog_grid=g,
             policy=p,
             value=v,
@@ -60,7 +61,8 @@ def _refine(
     ordinary = cast("tuple[Float1D, Float1D, Float1D, ScalarInt]", ordinary)
     # Private floor ownership uses the same emission without owned savings rows.
     classified = jax.jit(
-        lambda g, p, v, q: segment_envelope.refine_envelope_exact(
+        lambda g, p, v, q: segment_envelope.refine_segment_envelope(
+            arithmetic="certified",
             endog_grid=g,
             policy=p,
             value=v,
@@ -229,7 +231,8 @@ def test_exact_backend_uses_saving_sources_without_owned_emission() -> None:
         queries=[0.5, 1.0, 1.5],
         capacity=16,
     )
-    result = _exact_backend(
+    result = _segment_backend(
+        arithmetic="certified",
         endog_grid=jnp.asarray([0.0, 2.0, 0.0, 2.0]),
         policy=jnp.asarray([10.0, 12.0, 20.0, 22.0]),
         value=jnp.asarray([2.0, 0.0, 0.0, 2.0]),

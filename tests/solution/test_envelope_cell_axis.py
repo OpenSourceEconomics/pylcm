@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from _lcm.egm.carry import EGMCarry
+from _lcm.egm.comparison_arithmetic import ComparisonArithmetic
 from _lcm.egm.upper_envelope import segment_envelope
 from _lcm.execution.core_program import core_program_graph
 from _lcm.solution import backward_induction
@@ -144,6 +145,7 @@ def test_the_envelope_cell_loop_accepts_a_planner_width(
         max_runs: int,
         n_refined: int,
         cell_width: int,
+        arithmetic: ComparisonArithmetic,
     ) -> segment_envelope._SubCells:
         observed.add(cell_width)
         return original(
@@ -156,6 +158,7 @@ def test_the_envelope_cell_loop_accepts_a_planner_width(
             max_runs=max_runs,
             n_refined=n_refined,
             cell_width=cell_width,
+            arithmetic=arithmetic,
         )
 
     monkeypatch.setattr(segment_envelope, "_sub_cells_per_node_cell", observe)
@@ -209,7 +212,8 @@ def test_cell_width_sizes_the_real_scan(*, width: int, n_chunks: int) -> None:
     grid = jnp.linspace(1.0, 12.0, 12)
     trace = jax.make_jaxpr(
         functools.partial(
-            segment_envelope.refine_envelope_exact,
+            segment_envelope.refine_segment_envelope,
+            arithmetic="certified",
             n_refined=24,
             max_runs=4,
             cell_width=width,

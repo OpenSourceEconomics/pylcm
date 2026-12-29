@@ -243,6 +243,7 @@ surfaces remain outside that top-level namespace:
 | [`lcm.solvers.NBEGM`](solvers.md#api-nbegm)                                                | Declared non-convex-budget EGM  |
 | [`lcm.solvers.NNBEGM`](solvers.md#api-nnbegm)                                              | Nested NBEGM                    |
 | [`lcm.solvers.EnvelopeConfig`](envelopes.md)                                               | DCEGM envelope union            |
+| [`lcm.solvers.SegmentEnvelope`](envelopes.md#api-segment-envelope)                         | Default envelope                |
 | [`lcm.solvers.ExactEnvelope`](envelopes.md#api-exact-envelope-availability)                | Certified envelope              |
 | [`lcm.solvers.FUESEnvelope`](envelopes.md#api-approximate-envelope-backends)               | FUES configuration              |
 | [`lcm.solvers.RFCEnvelope`](envelopes.md#api-approximate-envelope-backends)                | RFC configuration               |
