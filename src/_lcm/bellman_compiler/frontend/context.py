@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 import jax.numpy as jnp
-import numpy as np
 
 from _lcm.bellman_compiler.ir.graph import (
     VarName,
@@ -130,13 +129,13 @@ class ModelContext:
         """Return the regime's runtime parameters."""
         return self.flat.get(self.regime, frozendict())
 
-    def input_dtype(self, name: ReferenceName) -> np.dtype | None:
+    def input_dtype(self, name: ReferenceName) -> jnp.dtype | None:
         """Return the dtype pylcm hands a function for a time or shock input.
 
         None for any other name.
         """
         if name == "period":
-            return np.dtype(jnp.int32)
+            return jnp.dtype(jnp.int32)
         if name == "age":
             # whole years are integers
             return jnp.asarray(self.ages[0]).dtype
@@ -149,5 +148,7 @@ class ModelContext:
         )
         # a discrete shock is realised as its category's code
         return (
-            np.dtype(jnp.int32) if isinstance(law, Discrete) else jnp.result_type(float)
+            jnp.dtype(jnp.int32)
+            if isinstance(law, Discrete)
+            else jnp.result_type(float)
         )
