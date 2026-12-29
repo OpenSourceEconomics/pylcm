@@ -6966,6 +6966,8 @@ def _bounded_limit_below(
     Falls back to the nearest in-interval node's value when fewer than two such
     nodes exist, rather than extrapolating across the neighbouring discontinuity, and
     when one of the two is infeasible (`-inf`), because their line has no slope.
+    The same holds if the nearest node is a jump that the row stores, also one that the
+    reading regime does not declare: the line to the next node would cross it.
     Two cliffs inside one grid cell leave that interval with no node at all; the
     read then stays at the last node strictly below `limit`, so the result is
     always a value from below the cliff even though the grid samples the
@@ -6986,6 +6988,7 @@ def _bounded_limit_below(
     from_stencil = jnp.where(
         (grid[lo] == grid[hi])
         | (next_liquid_above(grid[hi]) == limit)
+        | _stored_sides(grid=grid, values=values, limit=grid[hi]).exist
         | jnp.isneginf(values[lo])
         | jnp.isneginf(values[hi]),
         values[hi],
@@ -7011,6 +7014,8 @@ def _bounded_limit_above(
     Falls back to the nearest in-interval node's value when fewer than two such
     nodes exist, rather than extrapolating across the neighbouring discontinuity, and
     when one of the two is infeasible (`-inf`), because their line has no slope.
+    The same holds if the nearest node is a jump that the row stores, also one that the
+    reading regime does not declare: the line to the next node would cross it.
     Two cliffs inside one grid cell leave that interval with no node at all; the
     read then stays at the first node strictly above `limit`, so the result is
     always a value from above the cliff even though the grid samples the
@@ -7028,7 +7033,10 @@ def _bounded_limit_above(
     hi = jnp.clip(jnp.minimum(following, ceil), 0, n - 1).astype(jnp.int32)
     hi = jnp.maximum(hi, lo)
     from_stencil = jnp.where(
-        (grid[lo] == grid[hi]) | jnp.isneginf(values[lo]) | jnp.isneginf(values[hi]),
+        (grid[lo] == grid[hi])
+        | _stored_sides(grid=grid, values=values, limit=grid[lo]).exist
+        | jnp.isneginf(values[lo])
+        | jnp.isneginf(values[hi]),
         values[lo],
         _extrapolate(grid=grid, values=values, lower=lo, upper=hi, target=limit),
     )
