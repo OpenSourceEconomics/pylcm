@@ -24,7 +24,11 @@ from _lcm.composition_actions import (
 from _lcm.current_iid import CurrentIIDPlan
 from _lcm.engine import Regime
 from _lcm.off_grid import clip_projection, projected_grid_rules
-from _lcm.outside_values import UnalignedOutsideRead, align_outside_read
+from _lcm.outside_values import (
+    UnalignedOutsideRead,
+    align_outside_read,
+    own_value_read,
+)
 from _lcm.policy_queries import (
     _PHYSICAL_CONTEXTS,
     OutsideValueRead,
@@ -93,6 +97,10 @@ lazy from _lcm.shock_projection import _law_record, validate_observed_laws
 # Read once per lowering when the model is built; simulation and participation graphs
 # never mark them.
 _READ_STORED_OUTSIDE_VALUES: bool = True
+
+# Prefix of the operands that hold a regime's own problem at each node of the Pareto
+# weight.
+_WEIGHT_READ = "_lcm_renegotiate_"
 
 # Whether the solve's enumerated composition action choices evaluate the nodes where the
 # composition action is available and one node for all the others
@@ -1208,7 +1216,7 @@ class _QueryGraphBuilder:
                     state = declaration.rule.state
                     nodes = context.state_action_space.states[state]
                     names = tuple(
-                        f"_lcm_renegotiate_{index}" for index in range(nodes.size)
+                        f"{_WEIGHT_READ}{index}" for index in range(nodes.size)
                     )
                     for index, operand in enumerate(names):
                         read, part = self.make(
@@ -1639,8 +1647,9 @@ def bind_composition_query_graph(
 ) -> tuple[frozendict[QueryKey, QueryNode], QueryKey]:
     """Bind demanded public reads after every actual canonical context exists.
 
-    With `stored_outside_reads`, each outside read proved aligned carries its
-    `OutsideValueRead`, and an outside read of a problem solved without grid search is
+    With `stored_outside_reads`, each outside read proved aligned and each read of the
+    root's own problem at a node of its Pareto weight carries its `OutsideValueRead`,
+    and an outside read of a problem solved without grid search is
     refused. `value_periods_by_regime` names the periods each regime is solved in;
     without it, a regime is solved in each of its active periods. With
     `collapse_unavailable_nodes`, the root enumerates only the nodes where its
@@ -1693,7 +1702,26 @@ def bind_composition_query_graph(
             if value_periods_by_regime is None
             else value_periods_by_regime,
         )
+        nodes = _bind_weight_reads(nodes=nodes, root=root_key)
     return nodes, root_key
+
+
+def _bind_weight_reads(
+    *, nodes: frozendict[QueryKey, QueryNode], root: str
+) -> frozendict[QueryKey, QueryNode]:
+    """Mark the root's reads of its own problem at the nodes of its Pareto weight.
+
+    The solution at a node does not depend on the weight the root starts from, so all
+    these reads take one table of the root's problem.
+    """
+    node = nodes[root]
+    for state in node.state_updates:
+        for operand in node.input_order:
+            if operand.startswith(_WEIGHT_READ):
+                key = node.inputs[operand]
+                stored = own_value_read(node=nodes[key], reader=root, fixed_state=state)
+                nodes |= {key: replace(nodes[key], outside_value=stored)}
+    return nodes
 
 
 def _bind_outside_reads(

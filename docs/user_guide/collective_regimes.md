@@ -377,9 +377,11 @@ What `PCOnWeight(state=...)` requires:
 
 The search runs on the grid's nodes. The rule does not solve for a continuous Pareto
 weight at which a member is exactly indifferent; refine the grid where that point
-matters. `model.lookup_policy` refuses a period in which the Pareto weight of the regime
-can move, because it cannot report a changed state or a separation. Read the decision
-from `model.simulate`.
+matters. `solve` computes the members' optimum at each node once and keeps it for all
+starting nodes, so memory and time grow in proportion to the number of nodes.
+`model.lookup_policy` refuses a period in which the Pareto weight of the regime can
+move, because it cannot report a changed state or a separation. Read the decision from
+`model.simulate`.
 
 ## Regimes that differ only in their composition action
 

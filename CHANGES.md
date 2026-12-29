@@ -5,6 +5,19 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `PCOnWeight(state=...)` needs much less memory with many weights
+
+- `solve` computed the couple's problem at every node of the Pareto weight again for
+  every starting weight. It now computes each node once and keeps the values, so memory
+  and time grow in proportion to the number of nodes, not with its square. With 81
+  nodes, 100 wealth levels and 1000 actions, the largest program needs 93 MiB instead of
+  6.1 GiB, and a repeated solve is about four times as fast. Saved solutions still load.
+- Values and choices do not change. In a couple whose utility reads a shock of its own
+  period, a value can differ by rounding. If two actions are then exactly equally good
+  for the couple, `solve` can take the other one.
+- `simulate` stopped with an error if the utility of a couple with
+  `PCOnWeight(state=...)` read a shock of its own period. It now works.
+
 ### Models with endogenous-grid solvers hold less device memory
 
 - A model with an `EGM`, `DCEGM`, `NBEGM`, `NEGM` or `NNBEGM` regime kept one array of
