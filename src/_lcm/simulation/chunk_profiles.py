@@ -127,6 +127,7 @@ from _lcm.solution.backward_induction import (
 from _lcm.solution.host_values import DeclaredValues, StoredPolicies
 from _lcm.time import TimeAxis, step_count
 from _lcm.transition_checks import (
+    landing_state_axes,
     regime_probability_flags,
     regime_probability_inactive_indices,
 )
@@ -1020,7 +1021,8 @@ def _profile_next_agents(
         new_ids=new_ids,
         scalar_int=scalar_int,
         regime_names_to_ids=regime_names_to_ids,
-        next_period=period + 1,
+        ages=ages,
+        step=period,
         runtime_checks=runtime_checks,
     )
     return carrier, key, new_ids, own_roles, inventory
@@ -1038,7 +1040,8 @@ def _profile_clip_next_states(
     new_ids: jax.ShapeDtypeStruct,
     scalar_int: jax.ShapeDtypeStruct,
     regime_names_to_ids: RegimeNamesToIds,
-    next_period: int,
+    ages: TimeAxis,
+    step: int,
     runtime_checks: bool,
 ) -> tuple[
     frozendict[str, frozendict[str, jax.ShapeDtypeStruct]], ChunkProfileInventory
@@ -1062,6 +1065,7 @@ def _profile_clip_next_states(
                     items=regime.gated_edges,
                     position=lambda name: regimes[name].regime_id,
                 )
+                if step + 1 in regime.gated_edges[destination].folds_by_period
                 for leg in regime.gated_edges[destination].legs
             ),
         )
@@ -1069,10 +1073,9 @@ def _profile_clip_next_states(
         if target not in carrier or target not in regimes:
             continue
         target_regime = regimes[target]
-        axes = target_regime.solution.period_state_axes
         state_points = {
             **(base_spaces[target].states if target in base_spaces else {}),
-            **({} if axes is None else axes.get(next_period, {})),
+            **landing_state_axes(regime=target_regime, ages=ages, step=step),
         }
         for state, values in carrier[target].items():
             grid = target_regime.simulation.grids.get(state)

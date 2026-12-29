@@ -3612,11 +3612,12 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                             items=regime.gated_edges,
                             position=lambda name: regimes[name].regime_id,
                         )
+                        if period + 1 in regime.gated_edges[target].folds_by_period
                         for leg in regime.gated_edges[target].legs
                     ),
                 )
             ),
-            next_period=period + 1,
+            left_at=period,
             source=regime_name,
             new_regime_ids=new_agent_regime_ids,
             regime_ids=regime_names_to_ids,
@@ -3739,10 +3740,12 @@ def _take_dissolution_routes(
                     items=regimes, position=lambda name: regimes[name].regime_id
                 )
                 if (edge := regimes[source].gated_edges.get(regime_name)) is not None
+                and period in edge.folds_by_period
                 for leg in edge.legs
             )
         ),
-        next_period=period,
+        # The rows entered this regime at `period`, and so does each fallback.
+        left_at=period - 1,
         ages=ages,
         step=period,
         source=regime_name,

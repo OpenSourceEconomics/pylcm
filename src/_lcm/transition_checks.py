@@ -108,6 +108,7 @@ from _lcm.time import (
     TimeAxis,
     describe_step,
     format_age,
+    landing_step,
     period_of_step,
     stage_of_step,
     step_count,
@@ -814,9 +815,14 @@ def validate_off_grid_transitions(
                         ),
                         process_grid_resolver=process_grid_resolver,
                     )
-                    axes = _state_action_space_for_period(
-                        regime=regimes[target], base=base, period=step + 1
-                    ).states
+                    axes = frozendict(
+                        {
+                            **base.states,
+                            **landing_state_axes(
+                                regime=regimes[target], ages=ages, step=step
+                            ),
+                        }
+                    )
                     points = frozendict(
                         {
                             state: axes[state] if state in axes else grid.to_jax()
@@ -2252,6 +2258,32 @@ def _state_action_space_for_period(
     if not period_states:
         return base
     return base.replace(states=frozendict(dict(base.states) | dict(period_states)))
+
+
+def landing_state_axes(
+    *, regime: Regime, ages: TimeAxis, step: int
+) -> frozendict[StateOrActionName, Float1D]:
+    """Nodes of `regime`'s age-specialized states where an edge from `step` lands.
+
+    Empty for a regime without such a state, whose grid is the same in every period.
+
+    Raises:
+        ExecutionPlanningError: The regime has such states, but no nodes at the
+            step at which it decides next.
+    """
+    axes = regime.solution.period_state_axes
+    if axes is None:
+        return frozendict()
+    landing = landing_step(ages=ages, step=step, target=regime.name)
+    if landing not in axes:
+        states = sorted({name for nodes in axes.values() for name in nodes})
+        raise ExecutionPlanningError(
+            f"The grids of states {states} of regime {regime.name!r} depend on the "
+            f"period, but there are no nodes for period "
+            f"{period_of_step(ages=ages, step=landing)}, in which the regime decides "
+            "next."
+        )
+    return axes[landing]
 
 
 def _evaluate_feasible_rows(

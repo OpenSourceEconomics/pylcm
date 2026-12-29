@@ -18,6 +18,23 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `simulate` stopped with an error if the utility of a couple with
   `PCOnWeight(state=...)` read a shock of its own period. It now works.
 
+### Transfer defaults read values, and simulations with stages use the right period
+
+- **Some values were wrong.** The `default` of a `Transfer` received the position (0, 1,
+  ...) of a state declared as `DiscreteGrid(values=...)`. It now receives the value, like
+  every other function, and may read the position as `<state>_code`. Results change for a
+  default that reads such a state, unless its values are 0, 1, 2 and so on. If your
+  default was written for positions, read `<state>_code` instead.
+- **Some simulations were wrong.** This concerns models with `stages` in which a regime
+  sits out a stage and has a state on a `PeriodSpecializedGrid` or `AgeSpecializedGrid`.
+  With `off_grid="clip_state"`, `simulate` cut the state at the ends of the grid of the
+  wrong period. With `off_grid="raise"`, valid models could be refused. Both now use the
+  grid of the period in which the regime decides next. Solved values do not change.
+- `simulate` stopped with a `KeyError` if a regime with a composition action moved on to
+  the next period and skipped a stage. It now runs.
+- `simulate` refused a path in `shock_paths` for a shock of `shocks=` if the agents start
+  in a regime of a later stage. It now accepts the path.
+
 ### Models with endogenous-grid solvers hold less device memory
 
 - A model with an `EGM`, `DCEGM`, `NBEGM`, `NEGM` or `NNBEGM` regime kept one array of
@@ -1354,8 +1371,10 @@ This concerns `value_storage="host"`, a directory, and solutions from `load_solu
   regimes of the model became a free parameter without notice. It now raises
   `ModelInitializationError` at model creation, naming the regime, the function, the
   argument and the regimes that declare it, also when `fixed_params` supplies the name.
-- Gate predicates and route projections keep reading such a name as an edge parameter:
-  they run on the target's grid, not the source's.
+- The same holds for a Koopmans aggregator, a Pareto weight and the law of a shock group.
+  A gate predicate and the projection of its fallback are evaluated on the states of the
+  target. They may read these, and are refused if they name a state or action that only
+  other regimes have. If the argument is meant as a parameter, give it another name.
 
 ### A refusal names every failure
 

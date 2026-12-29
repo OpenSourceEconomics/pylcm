@@ -45,11 +45,15 @@ from lcm.composition_actions import CompositionRule
 from lcm.exceptions import ExecutionPlanningError, RegimeInitializationError
 from lcm.typing import (
     BoolND,
+    ContinuousAction,
     ContinuousState,
     DiscreteAction,
     DiscreteState,
     FloatND,
+    IntND,
+    Period,
     ScalarInt,
+    UserFunction,
 )
 from tests.conftest import DECIMAL_PRECISION, assert_agrees_to_ulp
 
@@ -1478,3 +1482,190 @@ def test_a_member_with_an_undefined_destination_accepts_staying_under_leave(
     solution = model.solve(params={}, log_level="off")
 
     assert np.asarray(solution.values[0]["couple"]).tolist() == expected
+
+
+_LEGAL_SHARES = jnp.array([0.25, 0.75])
+
+
+@categorical(ordered=True)
+class _Law:
+    old: ScalarInt
+    new: ScalarInt
+
+
+@categorical(ordered=False)
+class _StagedHousehold:
+    couple: ScalarInt
+    single_f: ScalarInt
+    single_m: ScalarInt
+    idle: ScalarInt
+
+
+def _legal_share_by_value(*, law: DiscreteState) -> FloatND:
+    return jnp.where(law > 5, 0.75, 0.25)
+
+
+def _legal_share_by_code(*, law_code: DiscreteState) -> FloatND:
+    return _LEGAL_SHARES[law_code]
+
+
+def _legal_share_by_code_and_period(
+    *, law_code: DiscreteState, period: Period
+) -> FloatND:
+    return jnp.where(period < 1, _LEGAL_SHARES[law_code], 0.0)
+
+
+def _legal_share_indexed_by_value(*, law: DiscreteState, shares: FloatND) -> FloatND:
+    return shares[law]
+
+
+def _no_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _paid_to_f(*, share: ContinuousAction) -> FloatND:
+    return 4.0 * share
+
+
+def _paid_to_m(*, share: ContinuousAction) -> FloatND:
+    return 4.0 * (1.0 - share)
+
+
+def _legal_share_by_result(*, law: IntND) -> FloatND:
+    return jnp.where(law > 5, 0.75, 0.25)
+
+
+def _new_law() -> IntND:
+    return jnp.asarray(1, dtype=jnp.int32)
+
+
+def _cost_of_law(*, law: DiscreteAction) -> FloatND:
+    return -1.0 * law
+
+
+def _legal_share_model(
+    *, default: UserFunction, law: DiscreteGrid | None, staged: bool = False
+) -> Model:
+    """Both members want to leave and share a payment of 4 at the default.
+
+    Without a grid, `law` is a function of the couple, and an action of a regime that
+    has nothing to do with the couple.
+    """
+    regimes = {
+        "couple": Regime(
+            states={} if law is None else {"law": law},
+            functions={
+                **({"law": _new_law} if law is None else {}),
+                "utility": CollectiveUtility(
+                    utilities={"f": _no_utility, "m": _no_utility}, tie_order=("f", "m")
+                ),
+            },
+            composition_action=CompositionAction(
+                rule=MutualConsent(
+                    transfer=Transfer(
+                        name="share",
+                        candidates=LinSpacedGrid(start=0.0, stop=1.0, n_points=5),
+                        increasing_favours="f",
+                        default=default,
+                    )
+                ),
+                destinations={
+                    member: Destination(
+                        regime=f"single_{member}",
+                        projection={},
+                        utility_adjustment=paid,
+                    )
+                    for member, paid in (("f", _paid_to_f), ("m", _paid_to_m))
+                },
+            ),
+        ),
+        "single_f": Regime(functions={"utility": _no_utility}),
+        "single_m": Regime(functions={"utility": _no_utility}),
+    }
+    if law is None:
+        regimes["idle"] = Regime(
+            actions={"law": _LAW_VALUES}, functions={"utility": _cost_of_law}
+        )
+    elif staged:
+        regimes["idle"] = Regime(functions={"utility": _no_utility})
+    return Model(
+        n_periods=1,
+        stages=(
+            ("rest", ("idle",)),
+            ("divorce", ("couple", "single_f", "single_m")),
+        )
+        if staged
+        else None,
+        regimes=regimes,
+        regime_id_class=_StagedHousehold if "idle" in regimes else _Household,
+        initial_nodes=InitialNodes(
+            by_period={0: ("couple", "idle") if "idle" in regimes else "couple"}
+        ),
+        edges={},
+    )
+
+
+_LAW_VALUES = DiscreteGrid(values=jnp.array([0, 10]))
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize(
+    ("default", "law", "staged"),
+    [
+        (_legal_share_by_value, _LAW_VALUES, False),
+        (_legal_share_by_code, DiscreteGrid(category_class=_Law), False),
+        # The divorce is in the second stage, at step 1 of period 0.
+        (_legal_share_by_code_and_period, _LAW_VALUES, True),
+    ],
+)
+def test_the_transfer_default_reads_values_and_codes_as_other_functions_do(
+    *, default: UserFunction, law: DiscreteGrid, staged: bool
+) -> None:
+    """The payment of 4 is split 1 to 3 under the first law and 3 to 1 under the other.
+
+    By hand: both members get 0 together, so both leave, and `f` gets four times the
+    default share, 0.25 or 0.75.
+    """
+    model = _legal_share_model(default=default, law=law, staged=staged)
+    solution = model.solve(params={}, log_level="off")
+    expected = np.array([[1.0, 3.0], [3.0, 1.0]])
+    np.testing.assert_allclose(
+        solution.values[1 if staged else 0]["couple"], expected, rtol=1e-6
+    )
+    laws = law.to_jax() if law.values is None else jnp.asarray(law.values)
+    frame = model.simulate(
+        params={},
+        solution=solution,
+        seed=1,
+        log_level="off",
+        initial_conditions={
+            "period": jnp.zeros(4, jnp.int32),
+            "regime_id": jnp.full(4, model.regime_names_to_ids["couple"], jnp.int32),
+            "own_member": jnp.array(
+                [model.member_names_to_ids[member] for member in "fmfm"], jnp.int32
+            ),
+            "law": jnp.repeat(laws, 2),
+        },
+    ).to_dataframe()
+    np.testing.assert_allclose(
+        _own_values(frame.sort_values("agent_id")), expected.reshape(-1), rtol=1e-6
+    )
+
+
+def test_the_transfer_default_reads_the_result_of_a_function_as_it_is() -> None:
+    """The couple's function `law` returns 1, so the first law holds: 1 to 3.
+
+    The action `law` of another regime takes the values 0 and 10. It must not turn the
+    result 1 into 10.
+    """
+    solution = _legal_share_model(default=_legal_share_by_result, law=None).solve(
+        params={}, log_level="off"
+    )
+    np.testing.assert_allclose(solution.values[0]["couple"], [1.0, 3.0], rtol=1e-6)
+
+
+def test_a_transfer_default_indexing_an_array_by_a_value_is_refused() -> None:
+    with pytest.raises(
+        RegimeInitializationError, match="indexes an array by the value"
+    ):
+        _legal_share_model(default=_legal_share_indexed_by_value, law=_LAW_VALUES)

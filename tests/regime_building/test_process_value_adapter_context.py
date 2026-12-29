@@ -325,6 +325,7 @@ def test_transfer_default_of_a_staged_model_is_unwrapped_in_an_unstaged_one() ->
         adapted = _adapt_composition_action(
             declaration=declaration,
             source_grids=grids,
+            plain_outputs=frozenset(),
             grids_by_regime=grids_by_regime,
             adapters=SharedCache(),
         )

@@ -40,7 +40,6 @@ from _lcm.regime_building.value_adapter import (
     adapt_entry,
     adapt_user_function,
     bind_reading_regimes,
-    clock_grids,
     collect_adapter_grids,
     encoding_grid,
 )
@@ -366,6 +365,7 @@ def finalize_regimes(
             composition_action=_adapt_composition_action(
                 declaration=user_regime.composition_action,
                 source_grids=value_grids,
+                plain_outputs=frozenset(engine_functions).difference(merged),
                 grids_by_regime=value_grids_by_regime,
                 adapters=adapters,
             ),
@@ -396,6 +396,7 @@ def _adapt_composition_action(
     *,
     declaration: CompositionAction | None,
     source_grids: frozendict[str, AdapterGrid],
+    plain_outputs: frozenset[str],
     grids_by_regime: frozendict[RegimeName, frozendict[str, AdapterGrid]],
     adapters: AdapterMemo,
 ) -> CompositionAction | None:
@@ -456,14 +457,21 @@ def _adapt_composition_action(
             ),
         )
     if isinstance(rule, MutualConsent):
-        # The transfer default reads codes, and the period through the clock.
         rule = replace(
             rule,
             transfer=replace(
                 rule.transfer,
+                # A plain helper returns its result directly. A namesake
+                # variable in a different regime cannot encode that result.
                 default=adapt_user_function(
-                    func=rule.transfer.default,
-                    value_grids=clock_grids(source_grids),
+                    func=cast("UserFunction", _authored(rule.transfer.default)),
+                    value_grids=frozendict(
+                        {
+                            name: grid
+                            for name, grid in source_grids.items()
+                            if name not in plain_outputs
+                        }
+                    ),
                     encode=None,
                     adapters=adapters,
                 ),

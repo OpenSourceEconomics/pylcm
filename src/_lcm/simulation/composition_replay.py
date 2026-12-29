@@ -41,7 +41,7 @@ from _lcm.simulation.memory import (
 )
 from _lcm.simulation.taste_stream import prepare_decision_taste_keys
 from _lcm.simulation.value_reads import PeriodSimulationReads
-from _lcm.solution.host_values import StoredValues
+from _lcm.solution.host_values import DeclaredValues, StoredValues
 from _lcm.solution.landing_counts import fail_on_query_landings
 from _lcm.time import TimeAxis, period_of_step
 from _lcm.typing import (
@@ -576,6 +576,22 @@ def composition_action_bindings(
     return tuple(result)
 
 
+def values_at_landing_steps(
+    *, queries: ScalarPolicyQueries, values: DeclaredValues, period: int
+) -> frozendict[RegimeName, FloatND | jax.ShapeDtypeStruct]:
+    """The later values the queries read, each at its regime's next decision.
+
+    A regime is in one stage, so all reads of it after `period` have one step.
+    """
+    return frozendict(
+        {
+            read.target.regime: values[read.target.period][read.target.regime]
+            for read in queries.value_reads(core_key="main")
+            if read.target.period > period
+        }
+    )
+
+
 def _query_arguments(
     *,
     plan: CompositionSimulationPlan,
@@ -596,19 +612,22 @@ def _query_arguments(
     """Return the query operands with every declared value read placed, the reads
     and the memory charging them."""
     context = queries.definitions[queries.root].context
+    landing_values = values_at_landing_steps(
+        queries=queries, values=values, period=period
+    )
     rows = queries.arguments(
         context=SolveBuildContext(
             state_action_space=replace(
                 context.state_action_space,
                 states=frozendict(states),
             ),
-            next_regime_to_V_arr=frozendict(values.get(period + 1, {})),
+            next_regime_to_V_arr=landing_values,
             next_regime_to_continuation=frozendict(),
             flat_params=flat_params,
             period=period,
             ages=ages,
             same_period_regime_to_V_arr=frozendict(values.get(period, {})),
-            edge_regime_to_V_arr=frozendict(values.get(period + 1, {})),
+            edge_regime_to_V_arr=landing_values,
         ),
         fixed_flat_params=plan.fixed_flat_params,
     )

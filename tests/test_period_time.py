@@ -1,5 +1,6 @@
 """Period coordinates have explicit meaning at every public time boundary."""
 
+import dataclasses
 import functools
 import logging
 from collections.abc import Callable, Mapping, Sequence
@@ -18,6 +19,7 @@ import lcm
 import lcm.exceptions
 from _lcm.solution import period_replay
 from _lcm.time import ModelTime, coordinate_at
+from _lcm.transition_checks import landing_state_axes
 from _lcm.typing import DataclassInstance
 from _lcm_regime_finder.model_snapshot import read_model
 from lcm import component_jobs
@@ -37,6 +39,7 @@ from lcm.typing import (
     DiscreteState,
     FloatND,
     IntND,
+    OffGrid,
     Period,
     RegimeName,
     ScalarInt,
@@ -2867,6 +2870,353 @@ def test_an_agent_has_no_row_in_a_stage_its_regime_sits_out() -> None:
         )
 
 
+def _widening_grid(*, off_grid: OffGrid, widening: float) -> lcm.PeriodSpecializedGrid:
+    """A wealth grid from 1 to `6 + widening * period`, one per period."""
+
+    def build(period: int) -> lcm.LinSpacedGrid:
+        return lcm.LinSpacedGrid(
+            start=1.0, stop=6.0 + widening * period, n_points=6, off_grid=off_grid
+        )
+
+    return lcm.PeriodSpecializedGrid(build=build, signature=int)
+
+
+def _next_growing_wealth(
+    *, wealth: ContinuousState, share: ContinuousAction
+) -> ContinuousState:
+    return 1.6 * (1.0 - share) * wealth + 3.0
+
+
+def _growing_saver(
+    *,
+    stages: tuple[tuple[str, tuple[RegimeName, ...]], ...] | None,
+    off_grid: OffGrid,
+    widening: float,
+    budget: int | None = None,
+) -> lcm.Model:
+    """A saver over four periods whose wealth outgrows the grid of its period."""
+    grid = _widening_grid(off_grid=off_grid, widening=widening)
+    idle = () if stages is None else ("idle", "rest")
+    return lcm.Model(
+        n_periods=4,
+        stages=stages,
+        regimes={
+            "single": lcm.Regime(
+                states={"wealth": grid},
+                actions={"share": lcm.LinSpacedGrid(start=0.1, stop=0.9, n_points=9)},
+                state_transitions={"wealth": _next_growing_wealth},
+                functions={
+                    "consumption": _shared_consumption,
+                    "utility": _single_consumption_utility,
+                },
+            ),
+            "single_final": lcm.Regime(
+                states={"wealth": grid}, functions={"utility": _final_utility}
+            ),
+            **{name: lcm.Regime(functions={"utility": _waiting}) for name in idle},
+        },
+        regime_id_class=SaverId if stages is None else IdleSaverId,
+        initial_nodes=lcm.InitialNodes(by_period={0: ("single", *idle)}),
+        edges={
+            "single": {
+                "single": lcm.PeriodRange(exclusive_stop=2),
+                "single_final": lcm.PeriodRange(start=2, exclusive_stop=3),
+            }
+        },
+        fixed_params={"discount_factor": 1.0},
+        execution_config=lcm.ExecutionConfig(device_memory_bytes=budget),
+    )
+
+
+def _growing_paths(model: lcm.Model) -> tuple[np.ndarray, np.ndarray]:
+    """Wealth and the share consumed by agent and period, from wealth 2, 4 and 6."""
+    frame = model.simulate(
+        params={},
+        initial_conditions={
+            "period": jnp.zeros(3, dtype=jnp.int32),
+            "regime_id": jnp.full(
+                3, model.regime_names_to_ids["single"], dtype=jnp.int32
+            ),
+            "wealth": jnp.array([2.0, 4.0, 6.0]),
+        },
+        seed=0,
+        log_level="off",
+    ).to_dataframe()
+    frame = frame.sort_values(["agent_id", "period"])
+    return (
+        frame["wealth"].to_numpy().reshape(3, 4),
+        frame["share"].to_numpy().reshape(3, 4),
+    )
+
+
+def test_a_state_is_clipped_to_the_grid_of_the_next_decision() -> None:
+    """Next wealth is cut at the end of next period's grid, not of the first one.
+
+    Oracles: the law of motion with that upper end in NumPy, and the paths of the
+    model without stages. The saver sits out the first stage, and then the last one
+    under a memory budget.
+    """
+    plain = _growing_paths(
+        _growing_saver(stages=None, off_grid="clip_state", widening=3.0)
+    )
+    # Some paths leave the grid of period 0, which must not matter.
+    assert plain[0].max() > 8.0
+    for stages, budget in (
+        (_SAVER_SITS_OUT_FIRST, None),
+        (tuple(reversed(_SAVER_SITS_OUT_FIRST)), 2**30),
+    ):
+        wealth, share = _growing_paths(
+            _growing_saver(
+                stages=stages, off_grid="clip_state", widening=3.0, budget=budget
+            )
+        )
+        expected = np.minimum(
+            1.6 * (1.0 - share[:, :-1]) * wealth[:, :-1] + 3.0, [9.0, 12.0, 15.0]
+        )
+        np.testing.assert_allclose(wealth[:, 1:], expected, rtol=1e-5)
+        np.testing.assert_allclose(wealth, plain[0], rtol=1e-5)
+        np.testing.assert_allclose(share, plain[1], rtol=1e-5, equal_nan=True)
+
+
+def test_a_raising_grid_is_checked_at_the_period_of_the_next_decision() -> None:
+    """Next wealth is at most `1.44 * wealth + 3`: inside next period's wider grid.
+
+    It is often outside the grid of period 0. With a grid that widens too slowly,
+    the error counts the same states as without stages.
+    """
+    stages = _SAVER_SITS_OUT_FIRST
+    wealth, share = _growing_paths(
+        _growing_saver(stages=stages, off_grid="raise", widening=50.0)
+    )
+    np.testing.assert_allclose(
+        wealth[:, 1:], 1.6 * (1.0 - share[:, :-1]) * wealth[:, :-1] + 3.0, rtol=1e-5
+    )
+    assert wealth.max() > 6.0
+    nodes = np.linspace(1.0, 6.0, 6)[:, None]
+    outside = 1.6 * (1.0 - np.linspace(0.1, 0.9, 9)) * nodes + 3.0 > 9.0
+    for declared in (None, stages):
+        with pytest.raises(
+            lcm.exceptions.OffGridStateError, match=rf"period=0.*count={outside.sum()}$"
+        ):
+            _growing_saver(stages=declared, off_grid="raise", widening=3.0).solve(
+                params={}, log_level="off"
+            )
+
+
+def test_missing_nodes_of_a_period_are_an_error() -> None:
+    """The base grid never stands in for a period's own nodes."""
+    model = _growing_saver(
+        stages=_SAVER_SITS_OUT_FIRST, off_grid="clip_state", widening=3.0
+    )
+    regime = model._regimes["single"]
+    axes = regime.solution.period_state_axes
+    assert axes is not None
+    np.testing.assert_allclose(
+        landing_state_axes(regime=regime, ages=model._time, step=1)["wealth"],
+        np.linspace(1.0, 9.0, 6),
+        rtol=1e-6,
+    )
+    without = dataclasses.replace(
+        regime,
+        solution=dataclasses.replace(
+            regime.solution,
+            period_state_axes=frozendict({1: axes[1], 5: axes[5]}),
+        ),
+    )
+    with pytest.raises(
+        lcm.exceptions.ExecutionPlanningError,
+        match=r"\['wealth'\] of regime 'single'.*no nodes for period 1",
+    ):
+        landing_state_axes(regime=without, ages=model._time, step=1)
+
+
+@lcm.categorical(ordered=False)
+class DivorceId:
+    couple: ScalarInt
+    single_f: ScalarInt
+    single_m: ScalarInt
+    end: ScalarInt
+
+
+@lcm.categorical(ordered=False)
+class IdleDivorceId:
+    couple: ScalarInt
+    single_f: ScalarInt
+    single_m: ScalarInt
+    end: ScalarInt
+    idle: ScalarInt
+
+
+def _consumption_utility_with_love(
+    *, share: ContinuousAction, wealth: ContinuousState
+) -> FloatND:
+    return jnp.log(share * wealth) + 2.2
+
+
+def _consumption_utility_of_one(
+    *, share: ContinuousAction, wealth: ContinuousState
+) -> FloatND:
+    return jnp.log(share * wealth) + 1.0
+
+
+def _kept_wealth(
+    *, share: ContinuousAction, wealth: ContinuousState
+) -> ContinuousState:
+    return (1.0 - share) * wealth + 1.0
+
+
+def _single_f_value(*, wealth: ContinuousState) -> FloatND:
+    return 3.0 + 0.2 * wealth
+
+
+def _single_m_value(*, wealth: ContinuousState) -> FloatND:
+    return -20.0 + 0.0 * wealth
+
+
+def _couple_skipping_a_stage(*, staged: bool) -> lcm.Model:
+    """A couple that may divorce and otherwise goes straight to the next period."""
+    grid = lcm.LinSpacedGrid(start=1.0, stop=6.0, n_points=6)
+    regimes = {
+        "couple": lcm.Regime(
+            states={"wealth": grid},
+            actions={"share": lcm.LinSpacedGrid(start=0.1, stop=0.9, n_points=9)},
+            state_transitions={"wealth": _kept_wealth},
+            functions={
+                "utility": lcm.CollectiveUtility(
+                    utilities={
+                        "f": _consumption_utility_with_love,
+                        "m": _consumption_utility_of_one,
+                    },
+                    tie_order=("f", "m"),
+                )
+            },
+            composition_action=lcm.CompositionAction(
+                rule=lcm.PCOnActions(),
+                destinations={
+                    member: lcm.Destination(
+                        regime=f"single_{member}", projection={"wealth": _wealth_kept}
+                    )
+                    for member in ("f", "m")
+                },
+            ),
+        ),
+        "single_f": lcm.Regime(
+            states={"wealth": grid}, functions={"utility": _single_f_value}
+        ),
+        "single_m": lcm.Regime(
+            states={"wealth": grid}, functions={"utility": _single_m_value}
+        ),
+        "end": lcm.Regime(
+            states={"wealth": grid},
+            functions={
+                "utility": lcm.CollectiveUtility(
+                    utilities={"f": _final_utility, "m": _final_utility},
+                    tie_order=("f", "m"),
+                )
+            },
+        ),
+    }
+    if staged:
+        regimes["idle"] = lcm.Regime(functions={"utility": _waiting})
+    return lcm.Model(
+        n_periods=3,
+        stages=(
+            ("decide", ("couple", "single_f", "single_m", "end")),
+            ("rest", ("idle",)),
+        )
+        if staged
+        else None,
+        regimes=regimes,
+        regime_id_class=IdleDivorceId if staged else DivorceId,
+        initial_nodes=lcm.InitialNodes(
+            by_period={0: ("couple", "idle") if staged else "couple"}
+        ),
+        edges={
+            "couple": {
+                "couple": lcm.PeriodRange(exclusive_stop=1),
+                "end": lcm.PeriodRange(start=1, exclusive_stop=2),
+            }
+        },
+        fixed_params={"discount_factor": 0.9},
+        execution_config=lcm.ExecutionConfig(device_memory_bytes=2**30),
+    )
+
+
+def _hand_couple_values() -> np.ndarray:
+    """The couple's first values by node and member, by recursion in NumPy.
+
+    The couple takes the action with the largest sum of values at which neither
+    member is better off single, and divorces if there is none.
+    """
+    wealth = np.linspace(1.0, 6.0, 6)
+    share = np.linspace(0.1, 0.9, 9)
+    flow = np.log(share * wealth[:, None])
+    ahead = (1.0 - share) * wealth[:, None] + 1.0
+    outside = np.stack([3.0 + 0.2 * wealth, np.full(6, -20.0)], axis=1)
+    values = np.stack([np.log(wealth)] * 2, axis=1)
+    for _ in range(2):
+        inside = np.stack(
+            [
+                flow + love + 0.9 * np.interp(ahead, wealth, values[:, member])
+                for member, love in enumerate((2.2, 1.0))
+            ],
+            axis=-1,
+        )
+        agreed = (inside >= outside[:, None]).all(axis=-1)
+        best = np.where(agreed, inside.sum(axis=-1), -np.inf).argmax(axis=1)
+        values = np.where(
+            agreed.any(axis=1, keepdims=True), inside[np.arange(6), best], outside
+        )
+    return values
+
+
+def test_a_couple_with_a_composition_action_may_skip_a_stage_in_simulation() -> None:
+    """The simulated couple reads its next value at its own next decision.
+
+    With a memory budget, both the memory plan and the simulation read it.
+
+    Oracles: the couple's first value by hand, and the frame of the model without
+    stages.
+    """
+    frames = []
+    for staged in (False, True):
+        model = _couple_skipping_a_stage(staged=staged)
+        frame = model.simulate(
+            params={},
+            initial_conditions={
+                "period": jnp.zeros(12, dtype=jnp.int32),
+                "regime_id": jnp.full(
+                    12, model.regime_names_to_ids["couple"], dtype=jnp.int32
+                ),
+                "own_member": jnp.tile(
+                    jnp.array([model.member_names_to_ids[m] for m in "fm"]), 6
+                ).astype(jnp.int32),
+                "wealth": jnp.repeat(jnp.linspace(1.0, 6.0, 6), 2),
+            },
+            seed=1,
+            log_level="off",
+        ).to_dataframe()
+        frames.append(frame.sort_values(["agent_id", "period"]).reset_index(drop=True))
+    plain, staged_frame = frames
+    np.testing.assert_allclose(
+        staged_frame.loc[staged_frame["period"] == 0, ["value_f", "value_m"]],
+        np.repeat(_hand_couple_values(), 2, axis=0),
+        rtol=1e-5,
+    )
+    # Some couples stay through period 1 and some divorce in it.
+    assert {"couple", "single_f", "end"} <= set(
+        staged_frame.loc[staged_frame["period"] > 0, "regime_name"]
+    )
+    for column in ("agent_id", "period", "regime_name"):
+        np.testing.assert_array_equal(
+            np.asarray(staged_frame[column]), np.asarray(plain[column])
+        )
+    for column in ("wealth", "share", "value_f", "value_m"):
+        np.testing.assert_allclose(
+            staged_frame[column], plain[column], rtol=1e-5, equal_nan=True
+        )
+
+
 @lcm.categorical(ordered=False)
 class LotteryId:
     source: ScalarInt
@@ -5499,3 +5849,18 @@ def test_stage_labels_are_unique() -> None:
             clock="staged",
             stages=(("work", ("working",)), ("work", ("spending", "final"))),
         )
+
+
+def test_starts_are_feasible_if_a_composition_action_leads_to_a_later_stage() -> None:
+    """`single_a` acts in one stage and may leave for `alone` in the next one.
+
+    At wealth 1 it may only leave, at wealth 4 also stay. Both are legal starts.
+    """
+    model = _onward_couple(topology="three_stages", by_hand=False)
+    starts = pd.DataFrame(
+        {"period": [0, 0], "regime_name": ["single_a"] * 2, "wealth": [1.0, 4.0]}
+    )
+    feasible = model.initial_conditions_feasibility(
+        initial_conditions=starts, params={}
+    )
+    np.testing.assert_array_equal(feasible, [True, True])

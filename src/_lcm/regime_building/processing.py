@@ -143,6 +143,7 @@ from _lcm.params.processing import get_flat_param_names
 from _lcm.params.regime_template import (
     EdgeVocabulary,
     _collect_all_functions_for_template,
+    _fail_if_an_argument_names_another_regimes_variable,
     _undemanded_composition_action_helpers,
     create_edge_params_template,
     create_edge_vocabulary,
@@ -957,9 +958,8 @@ def prepare_regime_builder(
         )
         for regime_name in representative_user_regimes
     }
-    # A regime's callables read its own states and actions; one naming a state or
-    # action only other regimes declare is refused, except in a gate or a route
-    # projection, which run on the target's grid.
+    # A regime's callables read its own states and actions, a gate and a route
+    # projection those of the target; a state or action of another regime is refused.
     variable_owners = create_variable_owners(
         user_regimes=representative_user_regimes,
         regime_names=tuple(
@@ -969,6 +969,26 @@ def prepare_regime_builder(
             )
         ),
     )
+    for (
+        regime_name,
+        phase,
+        group_name,
+    ) in in_message_order(prepared_structure.current_iid_bindings):
+        binding = prepared_structure.current_iid_bindings[
+            regime_name, phase, group_name
+        ]
+        _fail_if_an_argument_names_another_regimes_variable(
+            regime_name=regime_name,
+            # Generated slots (including corr) are owned by the group.
+            branches=frozendict(
+                {
+                    name: binding.params_template[name]
+                    for name in in_message_order(binding.callable_parameters)
+                }
+            ),
+            variable_owners=variable_owners,
+            reader=f"The law of shock group '{group_name}' in regime '{regime_name}'",
+        )
     regime_to_params_template = frozendict(
         {
             # The representative regime already carries first-active concrete

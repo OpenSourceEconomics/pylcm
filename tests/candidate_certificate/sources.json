@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "be1edb194191bad1934f67f7c694a9f42b05a9fb5499d2e0873a54642833a816",
+  "source_inventory_sha256": "df7be37ff67834d4280848bc4c863cb5ef2d2fe8e8a2d4ed605b9b8f1bdc5f90",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -278,7 +278,7 @@
     },
     {
       "path": "src/_lcm/params/regime_template.py",
-      "sha256": "550a7709219ed111c5f063368de8b68e9ec0673d82bed9484cbb8e4453930cbe"
+      "sha256": "7737f4ce9e023aeb72db7f153b6e6e462f6e4d829ec6f20893102c15c881b0c2"
     },
     {
       "path": "src/_lcm/persistence/solution.py",
@@ -342,7 +342,7 @@
     },
     {
       "path": "src/_lcm/regime_building/processing.py",
-      "sha256": "a0314deaf08c62244990673197a520e1ce17dfa6c0df816a8725ca5823991e71"
+      "sha256": "e31446e442f8e7a507afead976681651138e465f864079cc38c30662ecd50434"
     },
     {
       "path": "src/_lcm/regime_building/zero_safe.py",
@@ -394,7 +394,7 @@
     },
     {
       "path": "src/_lcm/simulation/chunk_profiles.py",
-      "sha256": "57d1d8b95dc7724fe2ee8dd05d4ffe39697fdfb85b7155caefe32e9d8c886f20"
+      "sha256": "94b89591fd2d162ce76fe5f958adaff07b41062e8e321c4935f63774e68f6fd9"
     },
     {
       "path": "src/_lcm/simulation/compile.py",
@@ -438,7 +438,7 @@
     },
     {
       "path": "src/_lcm/simulation/initial_conditions.py",
-      "sha256": "61f24ae0604ce853864d9a52000a2516e9ae8384623d168c8f227cab91faad70"
+      "sha256": "56e9abccec0d8d5cf6d9f287f7355d59cfa9d4edcaf9c4d01bcae2470236aa7e"
     },
     {
       "path": "src/_lcm/simulation/membership.py",
@@ -510,7 +510,7 @@
     },
     {
       "path": "src/_lcm/simulation/simulate.py",
-      "sha256": "05e20ac3bdef3d37b7098702b0f705884e8f782081e82c74664eb722ad880a7e"
+      "sha256": "b7c7c32538a8b11f74c0c8acee20715027c62bf04e70b3202547b792ab7fbba6"
     },
     {
       "path": "src/_lcm/simulation/solution_copies.py",
@@ -522,7 +522,7 @@
     },
     {
       "path": "src/_lcm/simulation/transitions.py",
-      "sha256": "2a99cde103057ebe02b4deb706f7de9a8091dac844aee1228425001474094cf0"
+      "sha256": "b929b7e392b835cce75a45734bd3efe4232b52d812f409342544772f42297e0d"
     },
     {
       "path": "src/_lcm/simulation/value_placement.py",
@@ -646,7 +646,7 @@
     },
     {
       "path": "src/_lcm/transition_checks.py",
-      "sha256": "c180aaebe185749d158019cebc3b68fd9fd6493fa19427626e1d984d2cf0269c"
+      "sha256": "c6a1ecc627396d79506a9cd88d0a609bf66b266aac4978dec6d7164b7276fb20"
     },
     {
       "path": "src/_lcm/utils/containers.py",

@@ -17,7 +17,9 @@ from lcm import (
     DiscreteGrid,
     ExecutionConfig,
     InitialNodes,
+    LinSpacedGrid,
     Model,
+    PeriodRange,
     Periods,
     Regime,
     SimulationResult,
@@ -40,6 +42,8 @@ from lcm.shocks import (
 )
 from lcm.typing import (
     BoolND,
+    ContinuousAction,
+    ContinuousState,
     DiscreteAction,
     FloatND,
     IntND,
@@ -778,3 +782,130 @@ def test_every_current_iid_path_of_invalid_shape_is_named(
         str(info.value),
         flags=re.DOTALL,
     )
+
+
+@categorical(ordered=False)
+class _SaverRegimes:
+    single: ScalarInt
+    final: ScalarInt
+
+
+@categorical(ordered=False)
+class _StagedSaverRegimes:
+    single: ScalarInt
+    final: ScalarInt
+    wait: ScalarInt
+
+
+def _spending_utility(
+    *, wealth: ContinuousState, share: ContinuousAction, eps: FloatND
+) -> FloatND:
+    return jnp.log(share * wealth) + eps
+
+
+def _next_wealth_with_shock(
+    *, wealth: ContinuousState, share: ContinuousAction, eps: FloatND
+) -> ContinuousState:
+    return (1.0 - share) * wealth + 3.0 + eps
+
+
+def _shock_is_nonnegative(*, eps: FloatND) -> BoolND:
+    return eps >= 0
+
+
+def _wealth_utility(*, wealth: ContinuousState) -> FloatND:
+    return jnp.log(wealth)
+
+
+def _no_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _saver_with_shock(
+    *, stages: tuple[tuple[str, tuple[str, ...]], ...] | None
+) -> Model:
+    grid = LinSpacedGrid(start=1.0, stop=30.0, n_points=30)
+    regimes = {
+        "single": Regime(
+            states={"wealth": grid},
+            actions={"share": LinSpacedGrid(start=0.1, stop=0.9, n_points=9)},
+            state_transitions={"wealth": _next_wealth_with_shock},
+            functions={"utility": _spending_utility},
+            constraints={"nonnegative": _shock_is_nonnegative},
+            shocks=("risk",),
+        ),
+        "final": Regime(
+            states={"wealth": grid}, functions={"utility": _wealth_utility}
+        ),
+    }
+    if stages is not None:
+        regimes["wait"] = Regime(functions={"utility": _no_utility})
+    return Model(
+        n_periods=3,
+        stages=stages,
+        regimes=regimes,
+        regime_id_class=_SaverRegimes if stages is None else _StagedSaverRegimes,
+        shocks={
+            "risk": ShockGroup(
+                shocks={"eps": Uniform(start=0.0, stop=1.0)},
+                nodes=MonteCarlo(2, seed=7),
+            )
+        },
+        initial_nodes=InitialNodes(
+            by_period={0: "single" if stages is None else ("single", "wait")}
+        ),
+        edges={
+            "single": {
+                "single": PeriodRange(exclusive_stop=1),
+                "final": PeriodRange(start=1, exclusive_stop=2),
+            }
+        },
+        fixed_params={"discount_factor": 1.0},
+        # With a budget, the check of the initial conditions runs in cohorts.
+        execution_config=ExecutionConfig(device_memory_bytes=2**28),
+    )
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+def test_a_supplied_path_is_read_at_the_stage_of_the_starting_regime() -> None:
+    """A saver of the second stage uses the columns of its own steps from the start.
+
+    The other columns hold a shock at which no action is allowed. Oracles: the law
+    of motion by hand, and the model without stages with one column per period.
+    """
+    shocks = np.array([[0.1, 0.4, 0.0], [0.3, 0.2, 0.0]])
+    by_step = np.stack([np.full((2, 3), -1.0), shocks], axis=-1).reshape(2, 6)
+    stages = (("rest", ("wait",)), ("spend", ("single", "final")))
+    paths = []
+    for declared, values in ((None, shocks), (stages, by_step)):
+        model = _saver_with_shock(stages=declared)
+        frame = model.simulate(
+            params={},
+            initial_conditions={
+                "period": np.zeros(2, dtype=np.int32),
+                "regime_id": np.full(
+                    2, int(model.regime_names_to_ids["single"]), dtype=np.int32
+                ),
+                "wealth": jnp.array([4.0, 6.0]),
+            },
+            shock_paths={
+                "eps": PhysicalValues(values=values.astype(jnp.asarray(0.0).dtype))
+            },
+            seed=0,
+            log_level="off",
+        ).to_dataframe()
+        frame = frame.sort_values(["agent_id", "period"])
+        paths.append(
+            (
+                frame["wealth"].to_numpy().reshape(2, 3),
+                frame["share"].to_numpy().reshape(2, 3),
+            )
+        )
+    (plain_wealth, plain_share), (wealth, share) = paths
+    np.testing.assert_allclose(
+        wealth[:, 1:],
+        (1.0 - share[:, :-1]) * wealth[:, :-1] + 3.0 + shocks[:, :-1],
+        rtol=1e-5,
+    )
+    np.testing.assert_allclose(wealth, plain_wealth, rtol=1e-6)
+    np.testing.assert_allclose(share, plain_share, rtol=1e-6, equal_nan=True)

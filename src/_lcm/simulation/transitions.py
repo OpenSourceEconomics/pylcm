@@ -8,7 +8,6 @@ transition functions from user-defined regimes; this module executes them.
 
 import logging
 from functools import partial
-from typing import cast
 
 import jax
 import numpy as np
@@ -36,7 +35,10 @@ from _lcm.simulation.random import generate_simulation_keys
 from _lcm.simulation.random_address import RandomAddress, draw_categorical_index
 from _lcm.state_action_space import _validate_all_states_present
 from _lcm.time import TimeAxis, describe_step, period_of_step, stage_of_step
-from _lcm.transition_checks import validate_realized_regime_transition_probs
+from _lcm.transition_checks import (
+    landing_state_axes,
+    validate_realized_regime_transition_probs,
+)
 from _lcm.typing import (
     ActionName,
     FlatRegimeParams,
@@ -74,7 +76,7 @@ def clip_next_states(
     regimes: frozendict[RegimeName, Regime],
     base_spaces: frozendict[RegimeName, StateActionSpace],
     targets: tuple[RegimeName, ...],
-    next_period: int,
+    left_at: int,
     source: RegimeName,
     new_regime_ids: Int1D,
     regime_ids: RegimeNamesToIds,
@@ -89,16 +91,16 @@ def clip_next_states(
 
     `agents` selects the rows this source advances; `genuine` additionally marks
     the rows that stand for a distinct real agent, so alignment and grouping
-    duplicates are advanced and clipped but never counted. Off-grid reports name
+    duplicates are advanced and clipped but never counted. The nodes are those of
+    each target's next decision after the step `left_at`. Off-grid reports name
     the period and stage of the source's `step`.
     """
     points: dict[RegimeName, dict[StateName, Float1D]] = {}
     for target in targets:
         regime = regimes[target]
-        axes = regime.solution.period_state_axes
         state_points = {
             **base_spaces[target].states,
-            **({} if axes is None else axes.get(next_period, {})),
+            **landing_state_axes(regime=regime, ages=ages, step=left_at),
         }
         for name in states[target]:
             grid = regime.simulation.grids[name]
@@ -111,11 +113,7 @@ def clip_next_states(
                 continue
             check = validation_enabled(logger) or grid.off_grid == "raise"
             if check or grid.off_grid == "clip_state":
-                nodes = (
-                    cast("Float1D", state_points[name])
-                    if name in state_points
-                    else grid.to_jax()
-                )
+                nodes = state_points[name] if name in state_points else grid.to_jax()
                 if check:
                     counts, memory = run_simulation_operation(
                         memory=memory,
