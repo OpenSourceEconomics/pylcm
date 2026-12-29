@@ -12,6 +12,7 @@ from typing import cast
 
 import jax
 import jax.numpy as jnp
+from beartype import beartype
 
 import lcm
 from lcm import (
@@ -42,7 +43,9 @@ from lcm.typing import (
     DiscreteAction,
     DiscreteState,
     FloatND,
+    IntND,
     OffGrid,
+    Period,
     ScalarInt,
     UserParams,
     UserParamsNode,
@@ -1830,4 +1833,235 @@ def staged_model(variant: str) -> ModelAndParams:
     params: UserParams = {"discount_factor": 0.9}
     if variant.endswith("entropic"):
         params = {**params, "theta": 1.5}
+    return model, params
+
+
+def _final_worth(*, wealth: ContinuousState) -> FloatND:
+    return 0.1 * wealth
+
+
+def _gift_by_age(*, age: float) -> frozendict[str, FloatND]:
+    return frozendict({"gift": jnp.asarray([0.0, 1.0]) * (1.0 + age)})
+
+
+def _gift_by_period(*, period: Period) -> frozendict[str, FloatND]:
+    return frozendict({"gift": jnp.asarray([0.0, 1.0]) * (1.0 + period)})
+
+
+def _even_odds() -> FloatND:
+    return jnp.asarray([0.5, 0.5])
+
+
+def _next_wealth_with_gift(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    windfall: frozendict[str, FloatND],
+) -> ContinuousState:
+    return wealth - consumption + windfall["gift"]
+
+
+def timed_support_model(coordinate: str) -> ModelAndParams:
+    """A wealth lottery whose support reads the `"age"` or the `"period"`."""
+    windfall = JointTransition(
+        support_size=2,
+        support={"age": _gift_by_age, "period": _gift_by_period}[coordinate],
+        probabilities=_even_odds,
+        outputs={"wealth": _next_wealth_with_gift},
+    )
+    wealth = LinSpacedGrid(start=1.0, stop=10.0, n_points=6)
+    model = Model(
+        ages=AGES,
+        regimes={
+            "alive": Regime(
+                states={"wealth": wealth},
+                actions={"consumption": CONSUMPTION},
+                functions={"utility": _spending_flow},
+                constraints={"affordable": _affordable},
+                joint_transitions={
+                    "alive": {"windfall": windfall},
+                    "dead": {"windfall": windfall},
+                },
+            ),
+            "dead": Regime(
+                states={"wealth": wealth}, functions={"utility": _final_worth}
+            ),
+        },
+        regime_id_class=RegimeId,
+        initial_nodes={AGES.exact_values[0]: "alive"},
+        edges=ALIVE_EDGES,
+    )
+    return model, {"discount_factor": 0.95}
+
+
+HALF_YEARS = AgeGrid(start=25, inclusive_stop=26, step="6M")
+
+
+@beartype
+def _retire_at(*, age: FloatND, last_age: float | FloatND) -> ScalarInt:
+    return jnp.where(age >= last_age, RegimeId.dead, RegimeId.alive)
+
+
+def checked_regime_law_model() -> ModelAndParams:
+    """Ages in half years, and a regime law that checks `age` is a float."""
+    first, middle, _ = HALF_YEARS.exact_values
+    wealth = LinSpacedGrid(start=1.0, stop=10.0, n_points=6)
+    model = Model(
+        ages=HALF_YEARS,
+        regimes={
+            "alive": Regime(
+                states={"wealth": wealth},
+                actions={"consumption": CONSUMPTION},
+                state_transitions={"wealth": _wealth_after_spending},
+                functions={"utility": _spending_flow},
+                constraints={"affordable": _affordable},
+            ),
+            "dead": Regime(
+                states={"wealth": wealth}, functions={"utility": _final_worth}
+            ),
+        },
+        regime_id_class=RegimeId,
+        initial_nodes={first: "alive"},
+        edges={
+            "alive": Transition(
+                targets={"alive": (first,), "dead": (first, middle)},
+                law=lcm.DeterministicTransition(func=_retire_at),
+            )
+        },
+    )
+    return model, {
+        "discount_factor": 0.95,
+        "edges": {"alive": {"last_age": float(middle)}},
+    }
+
+
+def _luck_and_offer(*, wealth: ContinuousState, eps: FloatND, offer: IntND) -> FloatND:
+    return 1.0 + wealth + 0.3 * eps - 0.2 * offer
+
+
+def float_and_code_shock_model() -> ModelAndParams:
+    """A utility that sums a term in a normal shock and one in a shock's code."""
+    model = Model(
+        ages=AGES,
+        regimes={
+            "alive": Regime(
+                states={"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=3)},
+                state_transitions={"wealth": lcm.fixed_transition("wealth")},
+                functions={"utility": _luck_and_offer},
+                shocks=("luck", "offers"),
+            ),
+            "dead": Regime(functions={"utility": _nothing}),
+        },
+        shocks={
+            "luck": lcm_shocks.ShockGroup(
+                shocks={"eps": lcm_shocks.Normal(mu=0.0, sigma=1.0)},
+                nodes=lcm_shocks.Product(eps=lcm_shocks.GaussHermite(n=3)),
+            ),
+            "offers": lcm_shocks.ShockGroup(
+                shocks={"offer": lcm_shocks.Discrete(categories=Work, probs=(0.4, 0.6))}
+            ),
+        },
+        regime_id_class=RegimeId,
+        initial_nodes={AGES.exact_values[0]: "alive"},
+        edges=ALIVE_EDGES,
+    )
+    return model, {"discount_factor": 0.95}
+
+
+@categorical(ordered=False)
+class OfferRegimeId:
+    first: ScalarInt
+    second: ScalarInt
+    dead: ScalarInt
+
+
+def _nothing() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _capped(*, wealth: ContinuousState, cap: FloatND) -> FloatND:
+    return jnp.minimum(wealth, cap)
+
+
+def _offer_odds(*, capped: FloatND) -> FloatND:
+    return jnp.stack([1.0 - capped, capped], axis=-1)
+
+
+def _u_first(*, work: DiscreteAction, offer_first: IntND) -> FloatND:
+    return 1.0 * work * offer_first
+
+
+def _u_second(*, work: DiscreteAction, offer_second: IntND) -> FloatND:
+    return 2.0 * work * offer_second
+
+
+def _u_both(
+    *, work: DiscreteAction, offer_first: IntND, offer_second: IntND
+) -> FloatND:
+    return work * (1.0 * offer_first + 2.0 * offer_second)
+
+
+def _u_first_and_cap(
+    *, work: DiscreteAction, offer_first: IntND, capped: FloatND
+) -> FloatND:
+    return 1.0 * work * offer_first + capped
+
+
+def shared_shock_parameter_model(readers: str) -> ModelAndParams:
+    """Two shock groups whose laws read a parameter `cap` through one helper.
+
+    `readers` is one of:
+    - `"two_regimes"` ⇒ each regime draws one group
+    - `"one_regime"` ⇒ the first regime draws both groups
+    - `"utility"` ⇒ each regime draws one group, and the first regime's utility reads
+      the helper too, with a `cap` of its own
+    """
+    utility = {
+        "two_regimes": _u_first,
+        "one_regime": _u_both,
+        "utility": _u_first_and_cap,
+    }[readers]
+
+    def regime(*, utility: Callable[..., FloatND], shocks: tuple[str, ...]) -> Regime:
+        return Regime(
+            states={"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=4)},
+            state_transitions={"wealth": lcm.fixed_transition("wealth")},
+            actions={"work": DiscreteGrid(category_class=Work)},
+            shocks=shocks,
+            functions={"utility": utility, "capped": _capped},
+        )
+
+    both = ("offers_first", "offers_second")
+    model = Model(
+        n_periods=2,
+        regimes={
+            "first": regime(
+                utility=utility, shocks=both if readers == "one_regime" else both[:1]
+            ),
+            "second": regime(utility=_u_second, shocks=both[1:]),
+            "dead": Regime(functions={"utility": _nothing}),
+        },
+        shocks={
+            f"offers_{name}": lcm_shocks.ShockGroup(
+                shocks={
+                    f"offer_{name}": lcm_shocks.Discrete(
+                        categories=Work, probs=_offer_odds
+                    )
+                }
+            )
+            for name in ("first", "second")
+        },
+        edges={
+            name: {"dead": lcm.Periods(values=(0,))} for name in ("first", "second")
+        },
+        initial_nodes=lcm.InitialNodes(by_period={0: ("first", "second")}),
+        regime_id_class=OfferRegimeId,
+    )
+    params: UserParams = {
+        "discount_factor": 0.9,
+        "offers_first": {"cap": 0.3},
+        "offers_second": {"cap": 0.8},
+    }
+    if readers == "utility":
+        params = {**params, "first": {"capped": {"cap": 0.6}}}
     return model, params

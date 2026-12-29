@@ -352,7 +352,17 @@ def _review_models() -> dict[str, Callable[[], ModelAndParams]]:
         "eight_actions": fm.eight_actions_model,
         "taste_shocks_six_actions": fm.taste_shocks_six_actions_model,
         "couple_action_only_a_constraint_reads": lambda: fm.couple_model(effort=True),
+        "regime_law_checks_its_age": fm.checked_regime_law_model,
+        "utility_reads_a_float_and_a_code_shock": fm.float_and_code_shock_model,
     }
+    for coordinate in ("age", "period"):
+        cases[f"joint_support_reads_{coordinate}"] = lambda coordinate=coordinate: (
+            fm.timed_support_model(coordinate)
+        )
+    for readers in ("two_regimes", "one_regime", "utility"):
+        cases[f"shock_groups_share_a_parameter_{readers}"] = lambda readers=readers: (
+            fm.shared_shock_parameter_model(readers)
+        )
     for variant in (
         "constant_summand",
         "leisure_product",
