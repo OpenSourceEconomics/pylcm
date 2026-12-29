@@ -691,8 +691,7 @@ regime can therefore save into an interval between two jumps, also if no liquid 
 point lies inside. If the earlier regime has a further state and a jump-free budget, a
 point of its `savings_grid` must lead into the interval. A regime solved by `GridSearch`
 reads the next value at the liquid grid points only, so an interval without a grid point
-stays invisible to it. NBEGM does not keep both sides if liquid wealth is the only state
-and the borrowing limit is given as a function; values can then be too low near jumps.
+stays invisible to it.
 
 If liquid wealth is the only state, NBEGM must also know where the value of the *next*
 regime jumps upward. Otherwise it does not consider saving just enough to get above the

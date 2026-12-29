@@ -26,6 +26,7 @@ from lcm.exceptions import RegimeInitializationError
 from lcm.regime import Regime
 from lcm.solvers import NBEGM, GridSearch
 from lcm.typing import (
+    Age,
     ContinuousAction,
     ContinuousState,
     DiscreteAction,
@@ -174,6 +175,7 @@ def _model(
     highest_savings: float = 26.0,
     helpers: frozendict[str, UserFunction] = _NO_HELPERS,
     next_liquid: UserFunction = _next_liquid,
+    lower: UserFunction | None = None,
 ) -> Model:
     liquid = LinSpacedGrid(start=start, stop=_STOP, n_points=_N_LIQUID)
     labels = DiscreteGrid(category_class=_Label)
@@ -198,7 +200,9 @@ def _model(
             **helpers,
         },
         constraints={
-            "borrowing_limit": post_decision_lower_bound(margin=_MARGIN, lower=start)
+            "borrowing_limit": post_decision_lower_bound(
+                margin=_MARGIN, lower=start if lower is None else lower
+            )
         },
         liquid=_MARGIN,
         solver=NBEGM(
@@ -229,6 +233,7 @@ def _params(
     second_size: float = -0.5,
     third_cut: float = 16.0,
     return_cut: float | None = None,
+    limit: float | None = None,
 ) -> UserParams:
     return {
         "discount_factor": _DISCOUNT,
@@ -241,7 +246,8 @@ def _params(
                 "third_cut": third_cut,
             }
         }
-        | ({} if return_cut is None else {"next_liquid": {"return_cut": return_cut}}),
+        | ({} if return_cut is None else {"next_liquid": {"return_cut": return_cut}})
+        | ({} if limit is None else {"borrowing_limit_lower": {"limit": limit}}),
     }
 
 
@@ -555,20 +561,36 @@ def _first_value(
 
 
 def _value_before_narrow_transfer(
-    *, cash: np.ndarray, breakpoints: _Breakpoints
+    *,
+    cash: np.ndarray,
+    breakpoints: _Breakpoints,
+    kinds: tuple[_Kind, ...] = _TWO_JUMPS,
+    lower: tuple[float, float] = (1.0, 1.0),
 ) -> np.ndarray:
-    """Value of a decision after which the transfer between the thresholds is paid."""
+    """Value of a decision after which the transfer between the thresholds is paid.
+
+    `lower` holds the borrowing limits of this decision and of the next one.
+    """
     cuts = np.asarray([breakpoints["cut"], breakpoints["second_cut"]])
     savings = np.concatenate(
-        [np.linspace(1.0, 26.0, 20_001), cuts, np.nextafter(cuts, -np.inf)]
+        [
+            np.linspace(lower[0], lower[0] + 25.0, 20_001),
+            cuts,
+            np.nextafter(cuts, -np.inf),
+        ]
     )
     return _first_value(
         cash=cash,
         savings=savings,
         continuation=_last_value(
             cash=_cash(
-                liquid=savings, kinds=_TWO_JUMPS, sides=_BOTH_ABOVE, **breakpoints
-            )
+                liquid=np.minimum(savings, _STOP),
+                kinds=kinds,
+                sides=("above",) * len(kinds),
+                **breakpoints,
+            ),
+            start=lower[1],
+            highest_savings=lower[1] + 25.0,
         ),
     )
 
@@ -605,6 +627,70 @@ def test_a_transfer_paid_only_between_two_grid_points_is_a_choice(
     )
     expected = _value_before_narrow_transfer(cash=cash, breakpoints=breakpoints)
     np.testing.assert_allclose(got, expected, atol=3e-3)
+
+
+def _limit_of_one() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _limit_from_parameter_and_age(*, limit: float, age: Age) -> FloatND:
+    return limit + 0.5 * jnp.asarray(age)
+
+
+@pytest.mark.parametrize(
+    ("function", "limit", "further_axis", "kinds", "cases"),
+    [
+        pytest.param(
+            _limit_of_one,
+            None,
+            "action",
+            ("jump",),
+            (_narrow(first=9.03, second=16.0),),
+            id="constant",
+        ),
+        pytest.param(
+            _limit_from_parameter_and_age,
+            1.0,
+            "none",
+            _TWO_JUMPS,
+            (
+                _narrow(first=9.0, second=12.0),
+                _narrow(first=5.005, second=5.015),
+                _narrow(first=5.005, second=5.015, second_size=-4.0),
+            ),
+            id="parameter and age",
+        ),
+    ],
+)
+def test_a_limit_given_as_a_function_keeps_both_sides_of_each_jump(
+    *,
+    function: UserFunction,
+    limit: float | None,
+    further_axis: _FurtherAxis,
+    kinds: tuple[_Kind, ...],
+    cases: tuple[_Breakpoints, ...],
+) -> None:
+    """With a borrowing limit that is a function, savings can end next to a jump."""
+    sides: tuple[_Side, ...] = ("above",) * len(kinds)
+    model = _model(
+        budget=_budget(kinds=kinds, sides=sides),
+        further_axis=further_axis,
+        lower=function,
+    )
+    for breakpoints in cases:
+        got = _solved(model=model, params=_params(**breakpoints, limit=limit), period=0)
+        expected = _value_before_narrow_transfer(
+            cash=_cash(
+                liquid=_liquid_nodes(start=1.0),
+                kinds=kinds,
+                sides=sides,
+                **breakpoints,
+            ),
+            breakpoints=breakpoints,
+            kinds=kinds,
+            lower=(1.0, 1.0 if limit is None else 1.5),
+        )
+        np.testing.assert_allclose(got, expected, atol=3e-3)
 
 
 @categorical(ordered=False)

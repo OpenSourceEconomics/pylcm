@@ -39,6 +39,8 @@ from lcm.typing import (
     DiscreteAction,
     FloatND,
     ScalarInt,
+    UserFunction,
+    UserParams,
 )
 from tests.conftest import DECIMAL_PRECISION
 from tests.simulation.test_egm_policy_first_replay import _decision_program_owners
@@ -279,6 +281,18 @@ def _work_needs_an_offer(*, work: DiscreteAction, job_offer: BoolND) -> BoolND:
     return (work == _Work.no) | job_offer
 
 
+def _good_offer(*, job_offer: BoolND) -> BoolND:
+    return job_offer
+
+
+def _work_needs_a_good_offer(*, work: DiscreteAction, good_offer: BoolND) -> BoolND:
+    return (work == _Work.no) | good_offer
+
+
+def _job_offer_above(*, shock: ContinuousState, reservation_shock: float) -> BoolND:
+    return shock > reservation_shock
+
+
 def _work_needs_resources(*, work: DiscreteAction, resources: FloatND) -> BoolND:
     return (work == _Work.no) | (resources > 0.0)
 
@@ -331,8 +345,9 @@ def _work_model(
 ) -> Model:
     """Model of consumption and work whose shock enters where `enters` says.
 
-    In `"constraint"` and `"constraint_through_helper"` the shock decides whether work
-    is allowed, in `"borrowing_limit"` it sets the lower bound on savings, and in
+    In `"constraint"`, `"constraint_through_helper"` and
+    `"constraint_through_two_helpers"` the shock decides whether work is allowed, in
+    `"borrowing_limit"` it sets the lower bound on savings, and in
     `"resources_in_constraint"` a constraint reads the resources that it shifts.
     """
     utilities = {
@@ -343,7 +358,15 @@ def _work_model(
     constraints = {
         "constraint": {"work_allowed": _work_needs_a_positive_shock},
         "constraint_through_helper": {"work_allowed": _work_needs_an_offer},
+        "constraint_through_two_helpers": {"work_allowed": _work_needs_a_good_offer},
         "resources_in_constraint": {"work_allowed": _work_needs_resources},
+    }
+    helpers: dict[str, dict[str, UserFunction]] = {
+        "constraint_through_helper": {"job_offer": _job_offer},
+        "constraint_through_two_helpers": {
+            "job_offer": _job_offer_above,
+            "good_offer": _good_offer,
+        },
     }
     limit = _shocked_borrowing_limit if enters == "borrowing_limit" else 0.0
     alive = ConsumptionSavingsRegime(
@@ -361,11 +384,7 @@ def _work_model(
                 else _unit_income_resources
             ),
             "savings": _savings,
-            **(
-                {"job_offer": _job_offer}
-                if enters == "constraint_through_helper"
-                else {}
-            ),
+            **helpers.get(enters, {}),
         },
         state_transitions={"wealth": _next_wealth},
         constraints={
@@ -413,10 +432,11 @@ def _simulate_work(
     wealth: np.ndarray,
     shock: np.ndarray,
     shock_path: np.ndarray | None = None,
+    params: UserParams = frozendict(),
 ) -> pd.DataFrame:
     """Return the working periods of a simulation, with integer `work` codes."""
     panel = model.simulate(
-        params={},
+        params=params,
         initial_conditions=_work_initial_conditions(wealth=wealth, shock=shock),
         shock_paths=None if shock_path is None else {"shock": shock_path},
         seed=0,
@@ -666,6 +686,32 @@ def test_process_in_resources_only_keeps_the_blended_read(
         np.testing.assert_array_equal(
             on_nodes[column].to_numpy(), continuous[column].to_numpy()
         )
+
+
+def test_constraint_may_read_the_condition_from_other_functions() -> None:
+    """The `NBEGM` solution is that of the condition written into the constraint.
+
+    The constraint reads a function that reads another function, which reads the shock
+    and a parameter.
+    """
+    params: UserParams = {"alive": {"job_offer": {"reservation_shock": 0.0}}}
+    got, expected = (
+        _work_model(
+            solver=_SOLVERS["nbegm"],
+            shock=_normal(n_points=3, sigma=0.5),
+            enters=enters,
+        )
+        for enters in ("constraint_through_two_helpers", "constraint")
+    )
+    np.testing.assert_array_equal(
+        got.solve(params=params, log_level="off").values[0]["alive"],
+        expected.solve(params={}, log_level="off").values[0]["alive"],
+    )
+    wealth, shock = np.linspace(0.5, 9.1, 9), np.linspace(-1.2, 1.2, 9)
+    pd.testing.assert_frame_equal(
+        _simulate_work(model=got, params=params, wealth=wealth, shock=shock),
+        _simulate_work(model=expected, wealth=wealth, shock=shock),
+    )
 
 
 _CONSTRAINT_REFUSAL = (

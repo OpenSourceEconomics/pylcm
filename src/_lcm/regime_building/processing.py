@@ -2266,7 +2266,10 @@ def _prepare_nbegm_query_models(
                 state_names=state_names,
                 action_names=action_names,
                 functions=by_period[periods[0]],
-                jump_read=solver.jump_read,
+                # With liquid as the only state the rows hold both sides of each jump,
+                # whatever `jump_read` says.
+                publishes_jumps=solver.jump_read == "one_sided"
+                or not (state_names or processor.post_decision_shocks.get(name)),
             )
         )
         interval_ids = tuple(range(len(recipe.source_identity) + 1))
@@ -2320,7 +2323,7 @@ def _prepare_nbegm_query_models(
             row_capacity=int(
                 info.continuous_states[solver.continuous_state].to_jax().size
             )
-            + 2 * ((n_jumps if state_names else 0) + n_feasibility_boundaries),
+            + 2 * (n_jumps + n_feasibility_boundaries),
             interval_ids=interval_ids,
             interval_side_ids=(0,) * len(interval_ids),
             evaluator_targets=(
@@ -2501,7 +2504,7 @@ def _nbegm_query_evaluator_targets(
     state_names: tuple[StateName, ...],
     action_names: tuple[ActionName, ...],
     functions: EconFunctionsMapping,
-    jump_read: str,
+    publishes_jumps: bool,
 ) -> tuple[
     tuple[FunctionName, ...], tuple[FunctionName, ...], tuple[FunctionName, ...], int
 ]:
@@ -2535,7 +2538,8 @@ def _nbegm_query_evaluator_targets(
             for schedule in schedules
             for schedule_breakpoint in schedule.breakpoints
         )
-        if jump_read == "one_sided"
+        + bool(case_targets)
+        if publishes_jumps
         else 0
     )
     return source_variables, case_targets, tuple(case_threshold_targets), n_jumps

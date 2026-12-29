@@ -1173,7 +1173,10 @@ class NBEGM(OneMarginSolver):
             )
             if current_model is None
             else _build_nbegm_query_carry_template(
-                context=context, model=current_model, retain_policy=False
+                context=context,
+                model=current_model,
+                retain_policy=False,
+                publishes_breakpoints=n_boundaries > 0,
             )
         )
         cores: dict[Hashable, OneRowCore] = {}
@@ -2232,7 +2235,7 @@ def _n_single_liquid_jumps(
 
 
 def _augment_liquid_for_jumps(
-    *, liquid: Float1D, cuts: Float1D, kinds: tuple[str, ...], publishes_jumps: bool
+    *, liquid: Float1D, cuts: Float1D, kinds: tuple[str, ...]
 ) -> tuple[Float1D, IntND]:
     """Add the points on both sides of each jump; see `_augment_liquid_for_feasibility`.
 
@@ -2247,7 +2250,7 @@ def _augment_liquid_for_jumps(
             schedule_breakpoints=cuts,
             schedule_kinds=kinds,
             params=frozendict({}),
-            publishes_jumps=publishes_jumps,
+            publishes_jumps=True,
         ),
     )
 
@@ -3577,7 +3580,6 @@ class _NBEGMCaseCore:
                 else next_liquid_above(asset_limit)
             ),
             kinds=("jump",),
-            publishes_jumps=not self.retain_query,
         )
         step, step_reads = nbegm_one_asset_step(
             next_value=next_value,
@@ -6939,7 +6941,7 @@ class _NBEGMContinuousCore:
             schedule_breakpoints=breakpoints,
             schedule_kinds=kinds,
             params=param_pool,
-            publishes_jumps=not self.retain_query,
+            publishes_jumps=True,
         )
         query_liquid, unsort = _augment_liquid_for_feasibility(
             liquid=liquid,
@@ -11282,7 +11284,6 @@ class _NBEGMScheduleDiscreteCore:
             liquid=liquid,
             cuts=breakpoints,
             kinds=spec.breakpoint_kinds,
-            publishes_jumps=not self.retain_query,
         )
 
         values: list[Float1D] = []
@@ -11357,7 +11358,7 @@ class _NBEGMScheduleDiscreteCore:
                 value=jnp.stack(values),
                 marginal=jnp.stack(marginals),
                 data=data,
-                grid=liquid,
+                grid=query_liquid,
                 action_shape=tuple(
                     len(codes) for _name, codes in spec.discrete_actions
                 ),
@@ -12335,8 +12336,13 @@ def _build_nbegm_query_carry_template(
     context: SolverBuildContext,
     model: NBEGMQueryModel,
     retain_policy: bool = True,
+    publishes_breakpoints: bool = True,
 ) -> EGMCarry:
-    """Build numeric conditional NB shapes solely from independent axis authority."""
+    """Build numeric conditional NB shapes solely from independent axis authority.
+
+    A row whose two-sided points belong to jumps of the budget of the only state
+    publishes no breakpoints.
+    """
     spec = model.authority
     state_shape = tuple(
         int(context.grids[name].to_jax().shape[0]) for name in spec.state_names
@@ -12363,7 +12369,7 @@ def _build_nbegm_query_carry_template(
         breakpoints=jnp.zeros(
             (*state_shape, *action_shape, n_boundaries), dtype=canonical_float_dtype()
         )
-        if n_boundaries
+        if n_boundaries and publishes_breakpoints
         else None,
     )
     return shard_carry_template(
@@ -12492,23 +12498,26 @@ def _nbegm_current_predicates(
     context: SolverBuildContext,
     bound: PostDecisionBoundSpec | None,
 ) -> tuple[Callable[..., BoolND], ...]:
-    """Retain existing route predicates independently of their budget proof."""
+    """Compose the constraints of the current choice with the functions they read."""
     proved = () if bound is None else bound.declaration_names
     remaining = set(context.constraints).difference(
         proved, {DCEGM_BUDGET_CONSTRAINT_NAME}
     )
-    predicates = []
+    names: list[FunctionName] = []
     if context.constraint_plan is not None:
         for entry in context.constraint_plan.entries:
             if entry.constraint_name in remaining:
-                predicates.append(context.constraints[entry.constraint_name])
+                names.append(entry.constraint_name)
                 remaining.remove(entry.constraint_name)
     if remaining:
         msg = (
             f"NBEGM predicates missing from the constraint plan: {sorted(remaining)!r}."
         )
         raise RegimeInitializationError(msg)
-    evaluated = tuple(predicates)
+    pool = frozendict({**context.functions, **context.constraints})
+    evaluated = tuple(
+        concatenate_regime_function(functions=pool, target=name) for name in names
+    )
     model = context.nbegm_source_query_model or (context.nbegm_query_models or {}).get(
         context.regime_name
     )
@@ -12765,9 +12774,9 @@ class _NBEGMOwnedSingleAxisCore:
         self,
         *,
         liquid: Float1D,
-        next_liquid_grid: Float1D,
-        next_value: Float1D,
-        next_marginal: Float1D,
+        next_liquid_grid: FloatND,
+        next_value: FloatND,
+        next_marginal: FloatND,
         next_liquid: Float1D,
         marginal_return: Float1D,
         effective_savings_grid: Float1D,
@@ -12779,7 +12788,10 @@ class _NBEGMOwnedSingleAxisCore:
         next_query_pool: EconFunctionKwargs | None = None,
         **params: ValueND,
     ) -> BoundedResult[tuple[FloatND, EGMCarry, tuple[IntND, IntND], BoolND]]:
-        """Keep conditional banks raw and mask only the ordinary source publication."""
+        """Keep conditional banks raw and mask only the ordinary source publication.
+
+        The rows of a next regime with discrete actions carry one axis per action.
+        """
         # Child query arrays travel through the declared full-carry mapping. The
         # legacy flattened aliases have no independent evaluator authority.
         del next_query_data, next_query_pool
