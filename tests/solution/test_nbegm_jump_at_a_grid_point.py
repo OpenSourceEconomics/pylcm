@@ -179,7 +179,9 @@ def _budget(
     return resources
 
 
-@functools.cache
+# A model holds its compiled programs, each in memory regions of its own. Keeping all
+# models of this file exceeds a low `vm.max_map_count` and aborts the compiler.
+@functools.lru_cache(maxsize=4)
 def _model(
     *,
     budget: UserFunction,
