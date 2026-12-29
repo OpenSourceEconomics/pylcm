@@ -10,8 +10,16 @@ than the first node past it, which belongs to the branch they exist to exclude.
 
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
-from _lcm.egm.nbegm_step import _bounded_limit_above, _bounded_limit_below
+from _lcm.egm.nbegm_step import (
+    _bounded_limit_above,
+    _bounded_limit_below,
+    _jump_aware_interp,
+    _kink_aware_interp,
+)
+from _lcm.solution.nbegm import _augment_liquid_with_jump_sides
+from lcm.case_piece import EqualityOwner
 
 GRID = jnp.arange(6.0)
 VALUES = GRID**2
@@ -84,3 +92,82 @@ def test_limit_from_above_extrapolates_from_two_in_interval_nodes() -> None:
         )
     )
     np.testing.assert_allclose(above, -0.5, atol=1e-12)
+
+
+def test_the_limit_on_a_node_with_both_sides_is_the_value_of_the_own_side() -> None:
+    """A row that holds a jump repeats the node: the lower side, then the upper."""
+    grid = jnp.array([9.0, 10.0, 10.5, 10.5, 11.0, 12.0])
+    values = jnp.array([0.0, 1.0, 2.0, 10.0, 11.0, 12.0])
+    limit = jnp.asarray(10.5)
+    below = _bounded_limit_below(
+        grid=grid,
+        values=values,
+        limit=limit,
+        prev_limit=None,
+        n=6,
+    )
+    above = _bounded_limit_above(
+        grid=grid,
+        values=values,
+        limit=limit,
+        next_limit=None,
+        n=6,
+    )
+    assert (float(below), float(above)) == (2.0, 10.0)
+
+
+@pytest.mark.parametrize(
+    ("equality_owner", "declared_below"),
+    [("when", False), ("when", True), ("otherwise", False)],
+)
+@pytest.mark.parametrize("n_copies", [2, 3])
+def test_a_stored_jump_point_has_the_value_of_the_upper_side(
+    *, equality_owner: EqualityOwner, declared_below: bool, n_copies: int
+) -> None:
+    """The regime that reads the row does not decide which side holds at the jump.
+
+    A regime that counts the threshold to the lower side stores the next number as its
+    jump point, while the regime that reads the row declares the threshold itself.
+    """
+    jump = jnp.asarray(10.5)
+    declared = jnp.nextafter(jump, -jnp.inf) if declared_below else jump
+    grid = jnp.concatenate(
+        [jnp.array([8.0, 9.0]), jnp.full(n_copies, jump), jnp.array([11.0, 12.0])]
+    )
+    values = jnp.array([5.0, 5.0, 5.0, *([2.0] * (n_copies + 1))])
+    query = jnp.stack(
+        [jnp.nextafter(jump, -jnp.inf), jump, jnp.nextafter(jump, jnp.inf)]
+    )
+    one = _kink_aware_interp(
+        query=query,
+        grid=grid,
+        values=values,
+        limit=declared,
+        equality_owner=equality_owner,
+    )
+    many = _jump_aware_interp(
+        query=query,
+        grid=grid,
+        values=values,
+        breakpoints=jnp.stack([8.5, declared]),
+        equality_owner=equality_owner,
+    )
+    np.testing.assert_array_equal(one, [5.0, 2.0, 2.0])
+    np.testing.assert_array_equal(many, [5.0, 2.0, 2.0])
+
+
+def test_the_points_beside_neighbouring_jumps_stay_on_their_side() -> None:
+    """Two jumps at neighbouring numbers leave only the lower one between them."""
+    lower = jnp.asarray(10.5)
+    upper = jnp.nextafter(lower, jnp.inf)
+    points, published, _ = _augment_liquid_with_jump_sides(
+        liquid_grid=jnp.array([9.0, 10.5, 12.0]), jumps=jnp.stack([lower, upper])
+    )
+    before = jnp.nextafter(lower, -jnp.inf)
+    after = jnp.nextafter(upper, jnp.inf)
+    np.testing.assert_array_equal(
+        points, jnp.stack([9.0, before, lower, lower, lower, after, 12.0])
+    )
+    np.testing.assert_array_equal(
+        published, jnp.stack([9.0, lower, lower, lower, upper, upper, 12.0])
+    )

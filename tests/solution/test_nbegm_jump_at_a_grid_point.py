@@ -849,6 +849,7 @@ def _deciding_regime(
     has_state: bool = False,
     lower: float | UserFunction = 1.0,
     noise: NormalIIDProcess | None = None,
+    helpers: frozendict[str, UserFunction] = _NO_HELPERS,
 ) -> ConsumptionSavingsRegime:
     inverse: dict[str, UserFunction] = (
         {"inverse_marginal_utility": _inverse_marginal_utility}
@@ -869,6 +870,7 @@ def _deciding_regime(
             "resources": resources,
             "savings": _savings,
             **inverse,
+            **helpers,
         },
         constraints={
             "borrowing_limit": post_decision_lower_bound(margin=_MARGIN, lower=lower)
@@ -941,9 +943,13 @@ def test_another_nbegm_regime_saves_into_a_narrow_transfer_of_the_next(
 @pytest.mark.parametrize(
     ("kinds", "cut", "declared", "savings", "noise"),
     [
-        # Grid points of the next regime are at 9.075 and 9.3125.
+        # Grid points of the next regime are at 9.075, 9.3125 and 10.5.
         pytest.param(("jump", "continuous_kink"), 9.13, 9.13, 9.19, None, id="kink"),
         pytest.param(("jump",), 9.2, 5.0, 9.2, _NOISE, id="shock"),
+        # Both regimes declare the jump.
+        pytest.param(("jump",), 10.5, 10.5, 10.5, _NOISE, id="shared jump"),
+        pytest.param(("jump",), 10.5, 10.5, 10.6, _NOISE, id="above shared jump"),
+        pytest.param(("jump",), 10.55, 10.55, 10.6, _NOISE, id="shared jump off grid"),
     ],
 )
 def test_savings_next_to_a_jump_get_the_value_of_the_right_side(
@@ -988,6 +994,108 @@ def test_savings_next_to_a_jump_get_the_value_of_the_right_side(
     cash = savings + _INCOME + size
     next_value = np.log(consumption) + _DISCOUNT * _BEQUEST_SLOPE * (cash - consumption)
     expected = np.log(0.05) + _DISCOUNT * next_value
+    np.testing.assert_allclose(value, expected, atol=3e-3)
+
+
+_SHARED_JUMP = 10.5
+_UP_TO_THE_JUMP = lcm.case_boundary(
+    condition=lcm.ref("liquid") <= _SHARED_JUMP, kind="jump"
+)
+
+
+@lcm.piece(output="subsidy", when=_UP_TO_THE_JUMP)
+def _subsidy_up_to_the_jump() -> FloatND:
+    return jnp.asarray(9.625)
+
+
+@lcm.piece(output="subsidy", otherwise=_UP_TO_THE_JUMP)
+def _subsidy_above_the_jump() -> FloatND:
+    return jnp.asarray(9.75)
+
+
+def _one_number_below(value: float) -> float:
+    dtype = canonical_float_dtype()
+    return float(np.nextafter(dtype(value), dtype(-np.inf)))
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize(
+    "case", ["at the jump", "above the jump", "just below the jump", "two jumps"]
+)
+def test_savings_at_a_shared_jump_get_the_value_that_the_next_regime_pays(
+    *, case: str
+) -> None:
+    """The first of two regimes saves the least it can, at or next to the jump.
+
+    - At the jump: the first regime counts the jump point to the lower side of its own
+      budget. The next regime has already lost 1.5 of its resources there.
+    - Above the jump: both regimes count the jump point to the lower side.
+    - Just below: the next regime cannot act at the grid point before the jump, but it
+      can act just below the jump, where it still has 0.0625 more.
+    - Two jumps: resources rise by 1 at the jump and fall by 2 just above it.
+    """
+    savings, resources, next_lower, next_change = {
+        "at the jump": (_SHARED_JUMP, 10.625, 1.0, -1.5),
+        "above the jump": (10.6, 10.625, 1.0, -1.5),
+        "just below the jump": (
+            _one_number_below(_SHARED_JUMP),
+            10.53125,
+            13.375,
+            0.0,
+        ),
+        "two jumps": (_SHARED_JUMP, 10.625, 1.0, 1.0),
+    }[case]
+    solver = NBEGM(savings_grid=LinSpacedGrid(start=savings, stop=26.0, n_points=101))
+    if case in ("at the jump", "above the jump"):
+        young = _deciding_regime(
+            resources=lcm.cash_on_hand_with_subsidy,
+            solver=solver,
+            lower=savings,
+            helpers=frozendict(
+                {
+                    "split": _UP_TO_THE_JUMP,
+                    "subsidy_up_to_the_jump": _subsidy_up_to_the_jump,
+                    "subsidy_above_the_jump": _subsidy_above_the_jump,
+                }
+            ),
+        )
+        young_params: UserParams = {}
+    else:
+        young = _deciding_regime(
+            resources=_resources_with_income, solver=solver, lower=savings
+        )
+        young_params = {
+            "young": {"resources": {"limit": _SHARED_JUMP, "income": resources - 1.0}}
+        }
+    if case == "two jumps":
+        # The second threshold belongs to the lower side, so the jump lies just above.
+        sides: tuple[_Side, ...] = ("above", "below")
+        old_params = _params(
+            cut=_SHARED_JUMP, size=1.0, second_cut=_SHARED_JUMP, second_size=-2.0
+        )
+    else:
+        sides = ("below" if case == "above the jump" else "above",)
+        old_params = _params(
+            cut=_SHARED_JUMP, size=-0.0625 if case == "just below the jump" else -1.5
+        )
+    value = _value_of_young(
+        young=young,
+        old=_deciding_regime(
+            resources=_budget(kinds=("jump",) * len(sides), sides=sides),
+            solver=NBEGM(
+                savings_grid=LinSpacedGrid(start=next_lower, stop=26.0, n_points=1601)
+            ),
+            lower=next_lower,
+            noise=_NOISE,
+        ),
+        params={**young_params, "old": old_params["working"]},
+    )[0]
+    # By hand: the last value is linear and the noise has mean zero.
+    slope = _DISCOUNT * _BEQUEST_SLOPE
+    cash = savings + _INCOME + next_change
+    next_savings = max(next_lower, cash - 1.0 / slope)
+    next_value = np.log(cash - next_savings) + slope * next_savings
+    expected = np.log(resources - savings) + _DISCOUNT * next_value
     np.testing.assert_allclose(value, expected, atol=3e-3)
 
 
