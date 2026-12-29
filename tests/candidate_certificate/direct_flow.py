@@ -687,7 +687,7 @@ _SOURCE_SEALS = {
     "src/_lcm/egm/upper_envelope/__init__.py": "12486bc501c8bb9ff6d9d4646388746d24f57672efc05687514cf3c9936512f7",
     "src/_lcm/egm/upper_envelope/segment_envelope.py": "3849e776b136c7371eb713d93cdae6f4213f0c1f481d5dabd9c01fdf9e03b3fd",
     "src/_lcm/egm/nested_floor.py": "b690f333c14883c7eabd04ad5b40de56ac2ff9d00cea9549dbf24f43e3b5ce78",
-    "src/_lcm/egm/finite_negm_query.py": "670cf999d32dfb21084dc99d1845b17d7a0cbd9f81ae9c1485fdc73d4c1a0fc6",
+    "src/_lcm/egm/finite_negm_query.py": "08fd980149451b37fffb3eedff37a1976e18f295d9a7d134562752d1583361ba",
     "src/_lcm/egm/adaptive_nbegm_producer.py": "5f4c7e82bcdce186014dc413f6c32a7b931a58694641ecdbed56f3c1dad69c46",
     "src/_lcm/egm/nbegm_query_model.py": "dd99f550221ba97e2f4aa0984a0337a006ad78ab10e8f15a7669f33ddb2e741c",
     "src/_lcm/egm/nbegm_query.py": "4f1ff13c4b89580e265e1cbabacc00175fc774b04ebc7860dfc002a7e33a55b3",

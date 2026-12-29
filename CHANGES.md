@@ -16,6 +16,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `envelope=ExactEnvelope()` gives the previous behaviour. Solutions saved with the old
   default load only in a model that sets it.
 
+### `NEGM` with a borrowing limit given as a function
+
+- **Some values were wrong.** This concerns a period before such a regime that is solved
+  with an endogenous-grid method. Where next period's wealth is exactly a point of the
+  liquid grid, that period could use the marginal value of wealth from the wrong side of
+  the point, or zero.
+
 ### `NBEGM` compares candidates by their value only
 
 - With the default `envelope_arithmetic="ordinary"`, `NBEGM` now takes the candidate with

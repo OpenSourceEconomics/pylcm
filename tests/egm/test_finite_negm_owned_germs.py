@@ -71,7 +71,12 @@ def _emit(
 
 
 def _read(
-    *, row: OwnedEnvelope, marginal: FloatND, data: EGMQueryData, coordinate: float
+    *,
+    row: OwnedEnvelope,
+    marginal: FloatND,
+    data: EGMQueryData,
+    coordinate: float,
+    side_is_row_side: bool = True,
 ) -> _FiniteRowRead:
     return _read_finite_native_row(
         coordinate=jnp.asarray(coordinate),
@@ -80,7 +85,7 @@ def _read(
         marginal=marginal,
         data=data,
         owner_capacity=DEFAULT_MAX_RUNS,
-        side_is_row_side=True,
+        side_is_row_side=side_is_row_side,
     )
 
 
@@ -211,6 +216,28 @@ def _profile(raw: _FiniteRowRead) -> _FiniteOuterProfile:
         invalid_corner=jnp.asarray(a=False),
         paired_marginal_read=False,
     )
+
+
+@pytest.mark.parametrize("side_is_row_side", [False, True])
+@pytest.mark.parametrize("label", [-1, 1])
+def test_a_label_inside_one_wealth_node_does_not_close_a_side_of_the_row(
+    *, label: int, side_is_row_side: bool
+) -> None:
+    """Both sides of an inner node stay open unless the label belongs to the row."""
+    row, marginal, data = _emit(
+        coordinates=(1.0, 2.0, 3.0), values=(0.0, 1.0, 4.0), marginals=(0.0, 2.0, 4.0)
+    )
+    profile = _profile(
+        _read(
+            row=row,
+            marginal=marginal,
+            data=replace(data, side_id=data.side_id.at[1].set(label)),
+            coordinate=2.0,
+            side_is_row_side=side_is_row_side,
+        )
+    )
+    assert bool(profile.right.dead) is (side_is_row_side and label == -1)
+    assert bool(profile.left.dead) is (side_is_row_side and label == 1)
 
 
 @pytest.mark.parametrize("increasing", [False, True])

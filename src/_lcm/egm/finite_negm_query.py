@@ -697,6 +697,11 @@ def _read_finite_native_row(
     )
     ordinary, supported = read(query=coordinate)
     left, _ = read(query=coordinate, _left_endpoint=True)
+    if not side_is_row_side:
+        # The labels belong to the envelope inside one wealth node. They say nothing
+        # about the wealth nodes on either side.
+        ordinary = ordinary._replace(side_id=jnp.zeros_like(ordinary.side_id))
+        left = left._replace(side_id=jnp.zeros_like(left.side_id))
 
     read_side = functools.partial(
         _read_finite_owned_side,
