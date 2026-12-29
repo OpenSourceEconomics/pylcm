@@ -76,7 +76,6 @@ type _OwnedAssetNode = tuple[
     ScalarFloat,
     ScalarFloat,
     ScalarInt,
-    ScalarInt,
     ScalarBool,
     ScalarFloat,
     ScalarFloat,
@@ -85,14 +84,13 @@ type _AssetComboRows = tuple[Float1D, Float1D, Float1D, Float1D, Float1D, Scalar
 type _AssetNode = tuple[ScalarFloat, ScalarFloat, ScalarFloat]
 type _AssetNodeRows = tuple[Float1D, Float1D, Float1D]
 _ASSET_NODE_CHANNEL_COUNT = 3
-_OWNED_ASSET_NODE_CHANNEL_COUNT = 10
+_OWNED_ASSET_NODE_CHANNEL_COUNT = 9
 type _OwnedAssetRows = tuple[
     Float1D,
     Float1D,
     Float1D,
     Float1D,
     Float1D,
-    IntND,
     IntND,
     BoolND,
     Float1D,
@@ -273,7 +271,7 @@ class _SolveOneComboAssetRows:
                     combo_pool=combo_pool,
                 )
             if len(nodes.output) != _OWNED_ASSET_NODE_CHANNEL_COUNT:
-                raise TypeError("Owned asset publication requires ten channels.")
+                raise TypeError("Owned asset publication requires nine channels.")
             return _conditional_asset_rows(
                 nodes=cast("BoundedResult[_OwnedAssetRows]", nodes),
                 pieces=pieces,
@@ -842,7 +840,6 @@ def _conditional_asset_node(
             ordinary_value,
             mu,
             saving,
-            bracket.owner_id,
             bracket.side_id,
             supported,
             expected_at_floor,
@@ -920,7 +917,7 @@ def _conditional_asset_rows(
         raise TypeError(
             "Conditional asset rows require installed liquid-row authority."
         )
-    V, policy, value, mu, saving, owner, side, supported, Wb, direct = nodes.output
+    V, policy, value, mu, saving, side, supported, Wb, direct = nodes.output
     n_padding = pieces.n_carry_rows - resources.shape[0]
 
     def floats(array: Float1D) -> Float1D:
@@ -930,7 +927,6 @@ def _conditional_asset_rows(
         return jnp.pad(array, (0, n_padding), constant_values=pad)
 
     represented = integers(array=supported.astype(jnp.int32)).astype(jnp.bool_)
-    owners = integers(array=owner, pad=-1)
     kinds = jnp.where(
         represented,
         jnp.where(
@@ -970,8 +966,10 @@ def _conditional_asset_rows(
     data = EGMQueryData(
         savings=floats(saving),
         node_kind=kinds,
-        link_valid=represented[:-1] & represented[1:] & (owners[:-1] == owners[1:]),
-        owner_id=owners,
+        # Each node's envelope numbers its own candidates, so only the nodes' support
+        # says whether the row continues between two neighbours.
+        link_valid=represented[:-1] & represented[1:],
+        owner_id=jnp.where(represented, 0, -1).astype(jnp.int32),
         side_id=integers(array=side),
         floor_used=pieces.borrowing_limit,
         liquid_corner_data=corner,

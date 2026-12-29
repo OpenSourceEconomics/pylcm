@@ -35,6 +35,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `simulate` refused a path in `shock_paths` for a shock of `shocks=` if the agents start
   in a regime of a later stage. It now accepts the path.
 
+### `DCEGM` with a borrowing limit given as a function
+
+- **Some values were wrong.** This concerns `DCEGM` and `NEGM` regimes whose borrowing
+  limit is a function in `post_decision_lower_bound` and in which a transition
+  probability or a law of motion reads current liquid wealth. Between some points of the
+  liquid grid, the decision before read only the value of saving the minimum. Values were
+  too low, without a warning. They now agree with those of a limit given as a number up
+  to the interpolation error of the liquid grid. Solve such models again.
+
 ### `NBEGM` with a borrowing limit given as a function or a constraint with helpers
 
 - **Some values were wrong.** This concerns `NBEGM` regimes whose only state is liquid
