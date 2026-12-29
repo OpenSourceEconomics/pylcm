@@ -36,20 +36,21 @@ line at every resource level. It also finds a choice that is best only between t
 candidates. Where one choice takes over from another, the row holds both policies.
 
 The lines are compared by their values in the working precision (32 or 64 bit). If two
-lines are equal up to rounding, either can be taken. The value then changes by rounding
-only, but the policy can be the other candidate's. At an exact tie at the left end of a
-cell, the line that is higher at the right end is taken, and the first candidate if that
-is a tie too.
+lines are equal up to rounding, either can be taken. The value at that point then
+changes by rounding only, but the policy can be the other candidate's. The policy sets
+the slope used to interpolate values between grid points, so these can change within the
+interpolation error of the grid. At an exact tie at the left end of a cell, the line
+that is higher at the right end is taken, and the first candidate if that is a tie too.
 
 A row becomes NaN, and the solve reports it, if a line has no finite value or if more
 than `max_runs` runs of candidates cover one cell. `SegmentEnvelope` needs no compiled
 kernel.
 
-`ExactEnvelope` builds the same envelope but compares the lines exactly. Values agree up
-to rounding. Select it if you need the exact owner of a tie, or if candidate values are
-near the limits of the number format: `SegmentEnvelope` gives a NaN row if the
-difference between two candidate values overflows, and can lose numbers below the
-smallest normal number (about 1e-38 in 32 bit). `ExactEnvelope` is slower on the CPU.
+`ExactEnvelope` builds the same envelope but compares the lines exactly. Select it if
+you need the exact owner of a tie, or if candidate values are near the limits of the
+number format: `SegmentEnvelope` gives a NaN row if the difference between two candidate
+values overflows, and can lose numbers below the smallest normal number (about 1e-38 in
+32 bit). `ExactEnvelope` is slower on the CPU.
 
 (api-exact-envelope-availability)=
 

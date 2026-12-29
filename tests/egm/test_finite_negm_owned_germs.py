@@ -240,6 +240,30 @@ def test_a_label_inside_one_wealth_node_does_not_close_a_side_of_the_row(
     assert bool(profile.left.dead) is (side_is_row_side and label == 1)
 
 
+@pytest.mark.parametrize("label", [-1, 0])
+def test_a_wealth_node_before_a_hole_is_read_from_its_left_side(*, label: int) -> None:
+    """Where the next wealth node is infeasible, the right side has no marginal."""
+    row, marginal, data = _emit(
+        coordinates=(1.0, 2.0, 3.0), values=(0.0, 1.0, 4.0), marginals=(0.0, 2.0, 4.0)
+    )
+    profile = _profile(
+        _read(
+            row=row,
+            marginal=marginal,
+            data=replace(
+                data,
+                side_id=data.side_id.at[1].set(label),
+                link_valid=data.link_valid.at[1].set(False),
+            ),
+            coordinate=2.0,
+            side_is_row_side=False,
+        )
+    )
+    assert bool(profile.right.supported)
+    assert bool(profile.right.dead)
+    assert not bool(profile.left.dead)
+
+
 @pytest.mark.parametrize("increasing", [False, True])
 def test_exact_value_tie_goes_to_the_lowest_outer_index(*, increasing: bool) -> None:
     """An exact value tie selects the lowest O, whatever the right-side shapes."""
