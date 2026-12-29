@@ -1,7 +1,7 @@
 """Independent exact oracle for partition-invariant interval winner reduction.
 
-This module is deliberately standard-library only.  It states the total orders in
-terms of exact ``Fraction`` fields and implements them twice: a one-shot selection
+This module is deliberately standard-library only.  It states the certified order in
+terms of exact ``Fraction`` fields and implements it twice: a one-shot selection
 and a block fold that re-enters the standing winner at an arbitrary local slot.
 """
 
@@ -11,7 +11,6 @@ from fractions import Fraction
 from itertools import product
 from typing import Literal
 
-type Ordering = Literal["ordinary", "certified"]
 type Identity = Literal["stable", "position"]
 type CarrySlot = Literal["head", "middle", "tail"]
 
@@ -23,31 +22,15 @@ class Candidate:
     stable_index: int
     value: Fraction
     right_available: bool
-    slope_high: Fraction
-    slope_low: Fraction = Fraction(0)
+    slope: Fraction
     brackets: bool = True
     policy: Fraction = Fraction(0)
     marginal: Fraction = Fraction(0)
 
 
-def _primary_rank(
-    *, candidate: Candidate, ordering: Ordering
-) -> tuple[Fraction | bool | int, ...]:
-    """Return all rank fields except the final identity field."""
-    if ordering == "ordinary":
-        return (
-            candidate.value,
-            candidate.right_available,
-            candidate.slope_high,
-            candidate.slope_low,
-        )
-    return (candidate.value, candidate.right_available, candidate.slope_high)
-
-
 def _rank(
     *,
     candidate: Candidate,
-    ordering: Ordering,
     identity: Identity,
     position: int,
 ) -> tuple[Fraction | bool | int, ...]:
@@ -59,12 +42,10 @@ def _rank(
     current local slot, which changes when the standing winner re-enters a block.
     """
     final = candidate.stable_index if identity == "stable" else position
-    return (*_primary_rank(candidate=candidate, ordering=ordering), -final)
+    return (candidate.value, candidate.right_available, candidate.slope, -final)
 
 
-def one_shot_winner(
-    *, candidates: Sequence[Candidate], ordering: Ordering
-) -> Candidate | None:
+def one_shot_winner(*, candidates: Sequence[Candidate]) -> Candidate | None:
     """Select once over all represented candidates using stable global identity."""
     eligible = [candidate for candidate in candidates if candidate.brackets]
     if not eligible:
@@ -73,7 +54,6 @@ def one_shot_winner(
         eligible,
         key=lambda candidate: _rank(
             candidate=candidate,
-            ordering=ordering,
             identity="stable",
             position=0,
         ),
@@ -83,7 +63,6 @@ def one_shot_winner(
 def blocked_winner(
     *,
     blocks: Sequence[Sequence[Candidate]],
-    ordering: Ordering,
     identity: Identity,
     carry_slots: Sequence[CarrySlot] = (),
 ) -> Candidate | None:
@@ -118,7 +97,6 @@ def blocked_winner(
                 eligible,
                 key=lambda item: _rank(
                     candidate=item[1],
-                    ordering=ordering,
                     identity=identity,
                     position=item[0],
                 ),

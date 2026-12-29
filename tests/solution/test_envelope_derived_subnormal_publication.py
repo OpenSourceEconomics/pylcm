@@ -13,8 +13,11 @@ import numpy as np
 import pytest
 from jax.typing import DTypeLike
 
-from _lcm.egm.upper_envelope.certified_sign import is_subnormal
-from _lcm.egm.upper_envelope.query import envelope_at_query
+from _lcm.egm.upper_envelope.certified_sign import (
+    backend_flushes_subnormals,
+    is_subnormal,
+)
+from _lcm.egm.upper_envelope.query import ComparisonArithmetic, envelope_at_query
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, X64_ENABLED
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
@@ -142,6 +145,40 @@ def test_a_stored_subnormal_channel_is_published_or_refused(
         "a constant channel is owed its constant, "
         f"and it published {observed[2]!r} instead of {small!r}"
     )
+
+
+@pytest.mark.parametrize("segment_block_size", [0, 1])
+@pytest.mark.parametrize("arithmetic", ["ordinary", "certified"])
+def test_a_gap_below_the_normal_range_is_decided_exactly_in_certified_mode_only(
+    *, arithmetic: ComparisonArithmetic, segment_block_size: int
+) -> None:
+    """The ordinary read stays finite where two links differ by a subnormal value.
+
+    The first link is zero on `[0, 1]`; the second rises from zero to one over almost
+    the whole range, so at the query it is larger by less than the smallest normal
+    number. The certified arithmetic gives the query to the second link. The ordinary
+    one does so if the backend keeps subnormals; if the backend flushes them, both
+    links read zero and the first one keeps the tie.
+    """
+    _, jax_dtype, _, far, query, gap = _working_case(10)
+    value, policy, marginal = (
+        np.asarray(channel)[0]
+        for channel in envelope_at_query(
+            endog_grid=jnp.asarray([0, 1, 0, far], dtype=jax_dtype),
+            policy=jnp.asarray([20, 20, 10, 10], dtype=jax_dtype),
+            value=jnp.asarray([0, 0, 0, 1], dtype=jax_dtype),
+            marginal=jnp.asarray([2, 2, 1, 1], dtype=jax_dtype),
+            segment_id=jnp.asarray([0, 0, 1, 1], dtype=jax_dtype),
+            x_query=jnp.asarray([query], dtype=jax_dtype),
+            segment_block_size=segment_block_size,
+            arithmetic=arithmetic,
+        )
+    )
+    if arithmetic == "ordinary" and backend_flushes_subnormals(jnp.dtype(jax_dtype)):
+        assert (value, policy, marginal) == (0, 20, 2)
+    else:
+        assert _same_bits(left=value, right=gap)
+        assert (policy, marginal) == (10, 1)
 
 
 def _same_bits(*, left: np.floating, right: np.floating) -> bool:

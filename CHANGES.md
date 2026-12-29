@@ -5,6 +5,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `NBEGM` compares candidates by their value only
+
+- With the default `envelope_arithmetic="ordinary"`, `NBEGM` now takes the candidate with
+  the largest value, and the first one if values are exactly equal. Values can differ by
+  rounding, and at an exact tie the policy can be the other candidate's.
+- On the CPU, the choice can be wrong if two candidates differ by less than the smallest
+  normal number (about 1e-38 in 32 bit). `envelope_arithmetic="certified"` still
+  chooses exactly.
+
 ### `PCOnWeight(state=...)` needs much less memory with many weights
 
 - `solve` computed the couple's problem at every node of the Pareto weight again for

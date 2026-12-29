@@ -6,15 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from _interval_block_winner_oracle import Candidate, Ordering, one_shot_winner
-from jax.typing import DTypeLike
-
-
-def _dtype_or_skip(name: str) -> jnp.dtype:
-    """Resolve a float name against the session's x64 policy."""
-    if name == "float64" and not jax.config.jax_enable_x64:
-        pytest.skip("float64 arrays need the session's x64 precision policy")
-    return jnp.dtype(name)
+from _interval_block_winner_oracle import Candidate, one_shot_winner
 
 
 def _argmax(*, fields: tuple[jax.Array, ...], stable: jax.Array) -> jax.Array:
@@ -29,15 +21,6 @@ def _argmax(*, fields: tuple[jax.Array, ...], stable: jax.Array) -> jax.Array:
     )
     tied = tied & (stable == earliest)
     return jnp.argmax(tied, axis=-1).astype(jnp.int32)
-
-
-def _one_shot(
-    *, fields: tuple[jax.Array, ...], stable: jax.Array, live: jax.Array
-) -> jax.Array:
-    offered = tuple(jnp.where(live, field, -jnp.inf) for field in fields)
-    offered_stable = jnp.where(live, stable, jnp.iinfo(jnp.int32).max)
-    position = _argmax(fields=offered, stable=offered_stable)
-    return offered_stable[position]
 
 
 def _blocked(
@@ -110,8 +93,6 @@ def _blocked(
 
 def _case(
     *,
-    dtype: DTypeLike,
-    ordering: Ordering,
     depth: int,
     permutation: tuple[int, ...],
 ) -> tuple[tuple[jax.Array, ...], jax.Array, jax.Array, int]:
@@ -121,7 +102,6 @@ def _case(
         np.full(n, 9.0),
         np.ones(n),
         np.full(n, 3.0),
-        np.full(n, 1.0),
     ]
     winner = n // 2
     if depth == 1:
@@ -129,10 +109,8 @@ def _case(
         base[1][winner] = 1.0
     elif depth < len(base):
         base[depth][winner] += 1.0
-    # Certified has no low slope word; ordinary has all four primary fields.
-    count = 4 if ordering == "ordinary" else 3
     fields = tuple(
-        jnp.asarray(field[list(permutation)], dtype=dtype) for field in base[:count]
+        jnp.asarray(field[list(permutation)], dtype=jnp.float32) for field in base
     )
     live = jnp.ones(n, dtype=bool)
     candidates = [
@@ -140,45 +118,13 @@ def _case(
             stable_index=i,
             value=Fraction(int(base[0][i])),
             right_available=bool(base[1][i]),
-            slope_high=Fraction(int(base[2][i])),
-            slope_low=Fraction(int(base[3][i])),
+            slope=Fraction(int(base[2][i])),
         )
         for i in range(n)
     ]
-    expected = one_shot_winner(candidates=candidates, ordering=ordering)
+    expected = one_shot_winner(candidates=candidates)
     assert expected is not None
     return fields, stable, live, expected.stable_index
-
-
-@pytest.mark.parametrize("dtype_name", ["float32", "float64"])
-@pytest.mark.parametrize("block_size", [1, 2, 3, 7])
-def test_jitted_ordinary_scan_matches_one_shot_and_exact_oracle(
-    *, dtype_name: str, block_size: int
-) -> None:
-    """Every tie depth and representative permutation keeps global identity."""
-    arrangements = (
-        tuple(range(7)),
-        tuple(reversed(range(7))),
-        (3, 0, 6, 1, 5, 2, 4),
-    )
-    dtype = _dtype_or_skip(dtype_name)
-    solve = jax.jit(
-        lambda *args: _blocked(
-            fields=args[:-2], stable=args[-2], live=args[-1], block_size=block_size
-        )
-    )
-    for depth in range(5):
-        for permutation in arrangements:
-            fields, stable, live, expected = _case(
-                dtype=dtype,
-                ordering="ordinary",
-                depth=depth,
-                permutation=permutation,
-            )
-            one = int(_one_shot(fields=fields, stable=stable, live=live))
-            blocked = int(solve(*fields, stable, live))
-            assert one == expected
-            assert blocked == expected
 
 
 @pytest.mark.parametrize("block_size", [1, 2, 4, 7])
@@ -197,12 +143,7 @@ def test_certified_total_order_shape_is_partition_invariant(block_size: int) -> 
     )
     for depth in range(4):
         for permutation in arrangements:
-            fields, stable, live, expected = _case(
-                dtype=jnp.float32,
-                ordering="certified",
-                depth=depth,
-                permutation=tuple(permutation),
-            )
+            fields, stable, live, expected = _case(depth=depth, permutation=permutation)
             assert int(solve(*fields, stable, live)) == expected
 
 

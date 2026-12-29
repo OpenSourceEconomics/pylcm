@@ -715,11 +715,15 @@ Named current-IID shocks in an NB-EGM regime are solved on the node-state axis; 
 [Named current-IID shocks in endogenous-grid regimes](#current-iid-egm).
 
 The default `envelope_arithmetic="ordinary"` compares candidates in the working
-floating format. Near a crossing it can choose a different owner or shift the crossing
-slightly; each published value still comes from one candidate together with its policy
-and marginal. With `envelope_arithmetic="certified"`, candidate ownership is ordered
-from the stored floating-point operands using fixed-width integer arithmetic. Exact
-affine value comes first, followed by deterministic geometric and stable-index
+floating format: the largest value wins, and the first candidate if values are exactly
+equal. Near a crossing it can choose a different owner or shift the crossing slightly;
+each published value still comes from one candidate together with its policy and
+marginal. On the CPU, a value closer to zero than the smallest normal number (about
+1e-38 in 32 bit and 2e-308 in 64 bit) counts as zero when candidates are compared, so
+the choice between two candidates that differ by less can be wrong; the certified mode
+keeps the exact choice. With `envelope_arithmetic="certified"`, candidate ownership is
+ordered from the stored floating-point operands using fixed-width integer arithmetic.
+Exact affine value comes first, followed by deterministic geometric and stable-index
 tie-breaks. NaNs and other non-finite or invalid geometry are not ordinary ordered
 values: the query is rejected and remains uncovered/NaN so runtime validation can
 surface it.
@@ -740,10 +744,9 @@ Compiled widths belong to the model's `ExecutionConfig`, with constants imported
 - `interval` (`INTERVAL_AXIS`) streams the continuation read and the candidate-envelope fold
   together. A positive width reads only that many interval rows, folds their candidates
   into one standing winner per query, then requests the next block. The standing winner
-  retains its global stored-link index, so given the candidate records every partition
-  decides ownership by the same total order over the same identities as the one-shot
-  layout, under both envelope arithmetics: no width can hand a query to another
-  candidate by where a record happens to be stored, and the step reports the owner of
+  retains its global stored-link index. All candidates of a query lie in one block, in
+  the order of the one-shot layout, so given the candidate records every partition finds
+  the same owner under both envelope arithmetics. The step reports the owner of
   every node on request (`return_owner=True`) so a partition test asserts it exactly.
   What a width does change is the compiled vmap width the records are produced at, and
   the backend vectorizes each one differently: the published levels agree to within a

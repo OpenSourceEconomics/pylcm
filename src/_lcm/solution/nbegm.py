@@ -6815,11 +6815,10 @@ def _solve_cliffed_budget(
 
 
 class _NBEGMSourcePoint(NamedTuple):
-    """Original source result beside its separate native envelope owner."""
+    """Original source result: the value on the liquid grid and the carry."""
 
     value: FloatND
     carry: EGMCarry
-    native_owner: IntND | None
 
 
 @dataclass(frozen=True, eq=False, kw_only=True)
@@ -6999,8 +6998,7 @@ class _NBEGMContinuousCore:
             if self.retain_query
             else None,
         )
-        owner = step.owner if isinstance(step, _OwnedNBEGMQueryStep) else None
-        result = _NBEGMSourcePoint(value_at_liquid, carry, owner)
+        result = _NBEGMSourcePoint(value_at_liquid, carry)
         if source_bound_status is not None:
             return BoundedResult(
                 output=result, bound_status=(source_bound_status,)
@@ -10183,7 +10181,6 @@ class _NBEGMRideSourcePoint(NamedTuple):
     marginal: FloatND
     policy: FloatND
     savings: FloatND
-    native_owner: IntND
     action_codes: IntND
 
 
@@ -10291,7 +10288,6 @@ class _NBEGMCellSolver:
                 marginal=rows.marginal[modal, index],
                 policy=rows.policy[modal, index],
                 savings=rows.savings[modal, index],
-                native_owner=rows.native_owner[modal, index],
                 action_codes=rows.action_codes[modal, index],
             )
         row = branch_solver.solve(
@@ -10308,7 +10304,6 @@ class _NBEGMCellSolver:
             marginal=row.marginal,
             policy=row.policy,
             savings=row.query_data.savings,
-            native_owner=row.owner,
             action_codes=jnp.zeros((query.shape[0], 0), dtype=jnp.int32),
         )
 
@@ -10876,7 +10871,6 @@ def _solve_one_owned_branch(
         marginal=row.marginal,
         policy=row.policy,
         savings=row.query_data.savings,
-        native_owner=row.owner,
         action_codes=jnp.broadcast_to(
             inputs["codes"], (query.shape[0], len(branch_action_names))
         ),
