@@ -2469,19 +2469,21 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
             )
 
     if supplied_frames is not None:
+        starts = (
+            np.asarray(cohorts.periods, dtype=np.int32)
+            if cohorts is not None
+            else resolve_initial_periods(ages=ages, initial_ages=initial_states["age"])[
+                0
+            ]
+        )
         physical, memory = supplied_frames.physical_inputs(
             ages=ages,
             regime=regime,
             regime_name=regime_name,
             initial_states=initial_states,
             indices=agent_indices,
-            periods=(
-                np.asarray(cohorts.periods, dtype=np.int32)
-                if cohorts is not None
-                else resolve_initial_periods(
-                    ages=ages, initial_ages=initial_states["age"]
-                )[0]
-            ),
+            # The regime draws at the step of its own stage.
+            periods=starts + stage_position(ages=ages, regime=regime_name),
             needed=frozenset(accepted),
             memory=memory,
         )

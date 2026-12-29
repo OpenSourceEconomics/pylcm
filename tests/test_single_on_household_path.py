@@ -77,7 +77,7 @@ def _gate_single_to_single() -> Case:
         "source": {"koopmans_aggregator": {"discount_factor": 0.5}},
         "target": {},
         "fallback": {},
-        "edges": {"source": {"target": {"predicate": {"marriage_bonus": 1.0}}}},
+        "edges": {"source": {"target": {"predicate": {"threshold": 1.0}}}},
     }
     initial_conditions: InitialConditions = {
         "age": jnp.full(_N_AGENTS, 40.0),

@@ -1,33 +1,35 @@
-"""A gated edge's parameters are discovered against its own target regime.
+"""What the callables of a regime and of its gated edges may read.
 
 An edge's gate and projections run on the target regime's grid, so the target's
-state names are bound by the engine rather than supplied by the user. Every
-other regime's state names are not: a gate argument that happens to share a name
-with some unrelated regime's state is an ordinary parameter of this edge, and
-resolving it against a model-wide union of state names removes it from the
-template — leaving a model whose gate reads a value nothing can supply.
+state names are bound by the engine rather than supplied by the user. Any other
+argument is a parameter of this edge.
 
-The exemption belongs to the gate and its projections alone. A regime function, a
-constraint, a state law or a regime law runs on its own regime's grid, so an argument
-naming a state or action that only another regime declares is refused at model
-creation rather than turned into a parameter.
+A callable that names a state or action which the regime of its grid does not
+declare, but another regime does, is refused at model creation rather than turned
+into a parameter. This holds for functions, constraints, laws, aggregators, Pareto
+weights, shock groups, gates and projections.
 """
 
 from collections.abc import Callable, Mapping
 
 import jax.numpy as jnp
 import pytest
+from dags.tree import flatten_to_qnames
 
 from _lcm.params.regime_template import create_variable_owners
 from lcm import (
     AgeGrid,
     AgeRange,
     ByAge,
+    CollectiveUtility,
     DiscreteGrid,
     Gate,
+    InitialNodes,
     LinSpacedGrid,
     MemberRoute,
     Model,
+    ParetoObjective,
+    PeriodRange,
     ProjectedRegimeValue,
     Regime,
     Transition,
@@ -35,6 +37,7 @@ from lcm import (
     fixed_transition,
 )
 from lcm.exceptions import ModelInitializationError
+from lcm.shocks import GaussHermite, Normal, Product, ShockGroup
 from lcm.transition import StochasticTransition
 from lcm.typing import (
     BoolND,
@@ -99,9 +102,17 @@ def _identity_x(x: ContinuousState) -> ContinuousState:
     return x
 
 
-def _gate(*, x: ContinuousState, marriage_bonus: float) -> BoolND:
-    """Opens where the landing state beats a bonus the SOURCE supplies."""
+def _gate(*, x: ContinuousState, threshold: float) -> BoolND:
+    """Opens where the landing state beats a threshold the user supplies."""
+    return x > threshold
+
+
+def _gate_reading_bonus(*, x: ContinuousState, marriage_bonus: float) -> BoolND:
     return x > marriage_bonus
+
+
+def _gate_reading_work(*, x: ContinuousState, work: DiscreteAction) -> BoolND:
+    return x > work
 
 
 def _build_model(
@@ -110,6 +121,7 @@ def _build_model(
     replaced: Mapping[RegimeName, Regime] = frozendict({}),
     law: Callable[..., FloatND] = _certain_target,
     projection: UserFunction = _identity_x,
+    gate: UserFunction = _gate,
     fixed_params: UserParams = frozendict({}),
 ) -> Model:
     regimes = {
@@ -143,7 +155,7 @@ def _build_model(
                 law=ByAge(cases={40: {"target": StochasticTransition(func=law)}}),
                 gates={
                     "target": Gate(
-                        predicate=_gate,
+                        predicate=gate,
                         routes={
                             "only": MemberRoute(
                                 fallback=ProjectedRegimeValue(
@@ -167,16 +179,10 @@ def _build_model(
 
 
 @pytest.mark.parametrize("with_bystander", [False, True])
-def test_a_gate_parameter_survives_an_unrelated_regimes_state_of_the_same_name(
-    *,
-    with_bystander: bool,
+def test_a_gate_reads_the_targets_state_and_its_own_parameter(
+    *, with_bystander: bool
 ) -> None:
-    """`marriage_bonus` is a parameter of this edge either way.
-
-    The `False` case is the control: it fixes what the template holds when no
-    other regime uses the name at all, so the `True` case is a comparison rather
-    than a bare assertion about one model.
-    """
+    """`x` is a state of the target; `threshold` is a parameter of this edge."""
     template = _build_model(with_bystander=with_bystander).get_params_template()
 
     edges = template["edges"]
@@ -184,7 +190,28 @@ def test_a_gate_parameter_survives_an_unrelated_regimes_state_of_the_same_name(
     assert isinstance(source, dict)
     target = source["target"]
     assert isinstance(target, dict)
-    assert target["predicate"] == {"marriage_bonus": "float"}
+    assert target["predicate"] == {"threshold": "float"}
+
+
+@pytest.mark.parametrize(
+    ("gate", "name", "owner"),
+    [
+        (_gate_reading_bonus, "marriage_bonus", "bystander"),
+        (_gate_reading_work, "work", "source"),
+    ],
+)
+def test_a_gate_reading_a_variable_its_target_lacks_is_refused(
+    *, gate: UserFunction, name: str, owner: RegimeName
+) -> None:
+    """A gate runs on the target's grid, where the other regime's name has no value."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=(
+            rf"gate or fallback projection of 'source' .*'predicate'.* reads '{name}', "
+            rf"a state or action of regime\(s\) \['{owner}'\].*'target'"
+        ),
+    ):
+        _build_model(with_bystander=True, gate=gate)
 
 
 def test_the_bystanders_state_is_not_a_parameter_of_its_own_regime() -> None:
@@ -210,7 +237,7 @@ def test_the_edge_gate_parameter_is_solvable() -> None:
         "target": {},
         "fallback": {},
         "bystander": {},
-        "edges": {"source": {"target": {"predicate": {"marriage_bonus": 1.0}}}},
+        "edges": {"source": {"target": {"predicate": {"threshold": 1.0}}}},
     }
 
     solution = model.solve(params=params, log_level="debug").values
@@ -223,21 +250,13 @@ def _project_x_with_bonus(*, x: ContinuousState, marriage_bonus: float) -> Float
     return x + marriage_bonus
 
 
-def test_a_projection_may_read_another_regimes_state_name_as_a_parameter() -> None:
-    """A route projection runs on its target's grid, like the gate.
-
-    `marriage_bonus` is the bystander's state; read by a projection, it is an edge
-    parameter at the projection's declaration path.
-    """
-    template = _build_model(
-        with_bystander=True, projection=_project_x_with_bonus
-    ).get_params_template()
-
-    node = template["edges"]
-    for key in ("source", "target", "routes", "only", "fallback", "x"):
-        assert isinstance(node, dict)
-        node = node[key]
-    assert node == {"marriage_bonus": "float"}
+def test_a_projection_reading_a_state_its_target_lacks_is_refused() -> None:
+    """A route projection runs on its target's grid, like the gate."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"gate or fallback projection of 'source' .* reads 'marriage_bonus'",
+    ):
+        _build_model(with_bystander=True, projection=_project_x_with_bonus)
 
 
 def _utility_source_reading_bonus(
@@ -353,3 +372,122 @@ def test_a_regime_law_reading_another_regimes_state_is_refused() -> None:
         ),
     ):
         _build_model(with_bystander=True, law=_certain_target_reading_bonus)
+
+
+@categorical(ordered=False)
+class RegimeIdPlain:
+    a: ScalarInt
+    b: ScalarInt
+    end: ScalarInt
+
+
+def _zero() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _utility_of_health(*, health: ContinuousState) -> FloatND:
+    return health
+
+
+def _utility_of_shock(*, eps: FloatND) -> FloatND:
+    return eps
+
+
+def _aggregator_reading_health(
+    *, utility: FloatND, CE: FloatND, health: ContinuousState
+) -> FloatND:
+    return utility + health * CE
+
+
+def _weight_reading_health(*, health: ContinuousState) -> FloatND:
+    return health
+
+
+def _other_weight(*, health: ContinuousState) -> FloatND:
+    return 1.0 - health
+
+
+def _spread_reading_health(*, health: ContinuousState) -> FloatND:
+    return 1.0 + health
+
+
+def _regime_a(*, reader: str, has_health: bool) -> Regime:
+    """Regime `a`, one of whose callables reads `health`."""
+    regime = Regime(
+        states={"health": BONUS_GRID} if has_health else {},
+        state_transitions={"health": fixed_transition("health")} if has_health else {},
+        functions={"utility": _zero},
+    )
+    if reader == "aggregator":
+        return regime.replace(koopmans_aggregator=_aggregator_reading_health)
+    if reader == "shock law":
+        return regime.replace(
+            functions={"utility": _utility_of_shock}, shocks=("luck",)
+        )
+    return regime.replace(
+        functions={
+            "utility": CollectiveUtility(
+                utilities={"f": _zero, "m": _zero},
+                tie_order=("f", "m"),
+                objective=ParetoObjective(
+                    weights={"f": _weight_reading_health, "m": _other_weight}
+                ),
+            )
+        }
+    )
+
+
+def _plain_model(*, reader: str, has_health: bool) -> Model:
+    end_utility = (
+        CollectiveUtility(utilities={"f": _zero, "m": _zero}, tie_order=("f", "m"))
+        if reader == "Pareto weight"
+        else _zero
+    )
+    return Model(
+        n_periods=2,
+        regimes={
+            "a": _regime_a(reader=reader, has_health=has_health),
+            "b": Regime(
+                states={"health": BONUS_GRID},
+                functions={"utility": _utility_of_health},
+            ),
+            "end": Regime(functions={"utility": end_utility}),
+        },
+        shocks={
+            "luck": ShockGroup(
+                shocks={"eps": Normal(mu=0.0, sigma=_spread_reading_health)},
+                nodes=Product(eps=GaussHermite(3)),
+            )
+        }
+        if reader == "shock law"
+        else {},
+        regime_id_class=RegimeIdPlain,
+        initial_nodes=InitialNodes(by_period={0: "a", 1: "b"}),
+        edges={"a": {"end": PeriodRange(exclusive_stop=1)}},
+        fixed_params={} if reader == "aggregator" else {"discount_factor": 0.9},
+    )
+
+
+@pytest.mark.parametrize(
+    ("reader", "introduction"),
+    [
+        ("aggregator", "'koopmans_aggregator' of regime 'a'"),
+        ("Pareto weight", "'pareto_objective' of regime 'a'"),
+        ("shock law", "law of shock group 'luck' in regime 'a'"),
+    ],
+)
+def test_a_law_or_aggregator_reads_only_states_of_its_own_regime(
+    *, reader: str, introduction: str
+) -> None:
+    """Regime `b` has the state `health`; `a` may read it only if it has it, too."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=(
+            rf"{introduction} reads 'health', a state or action of "
+            r"regime\(s\) \['b'\]"
+        ),
+    ):
+        _plain_model(reader=reader, has_health=False)
+    template = _plain_model(reader=reader, has_health=True).get_params_template()
+    assert "health" not in flatten_to_qnames(template)
+    assert not any(name.endswith("__health") for name in flatten_to_qnames(template))

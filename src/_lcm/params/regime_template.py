@@ -324,13 +324,13 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
             )
         function_params["taste_shocks"] = frozendict({"scale": _float_slot()})
 
-    function_params |= _koopmans_aggregator_params(
+    aggregator_params = _koopmans_aggregator_params(
+        taken=frozenset(function_params), user_regime=user_regime
+    ) | _pareto_objective_params(
         taken=frozenset(function_params), user_regime=user_regime
     )
+    function_params |= aggregator_params
     function_params |= _certainty_equivalent_params(
-        taken=frozenset(function_params), user_regime=user_regime
-    )
-    function_params |= _pareto_objective_params(
         taken=frozenset(function_params), user_regime=user_regime
     )
 
@@ -348,10 +348,12 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
         reserved=frozenset(function_params) | frozenset(per_target_params),
         demanded_paths=composition_action_function_paths,
     )
-    # Library-owned slots added after argument_params are not callable arguments.
+    # The other slots added after argument_params are not callable arguments.
     _fail_if_an_argument_names_another_regimes_variable(
         regime_name=regime_name,
-        branches=frozendict({**argument_params, **per_target_params}),
+        branches=frozendict(
+            {**argument_params, **aggregator_params, **per_target_params}
+        ),
         variable_owners=variable_owners,
     )
     return frozendict({**function_params, **per_target_params})
@@ -678,10 +680,9 @@ def create_edge_params_template(
     phases included, so its slots do not depend on the horizon or on which cells
     a fixed zero prunes. A law runs on the source regime's grid and reads its
     variables. A gate predicate and a projection run on the target regime's grid and
-    read its states, `period` and `age`; a name only the source declares is one of
-    their parameters. A law's argument naming a state or action that only other
-    regimes declare is refused, since the law has no such value on the source's
-    grid. None of the engine-bound names is a parameter. The vocabulary holds
+    read its states, `period` and `age`. An argument naming a state or action that
+    only regimes other than the one of this grid declare is refused, since it has no
+    value there. None of the engine-bound names is a parameter. The vocabulary holds
     what a regime declares even where no demanded law reads it, so a variable
     that only a case no age selects reads is never mistaken for a parameter.
     Only the law's cases decide whether it reads parameters both over all
@@ -701,8 +702,8 @@ def create_edge_params_template(
         The nested template, empty for a source whose edges declare no parameter.
 
     Raises:
-        ModelInitializationError: If a law reads a state or action that only
-            other regimes declare.
+        ModelInitializationError: If a law, gate or projection reads a state or
+            action that the regime on whose grid it runs does not declare.
         InvalidNameError: If one path is both a parameter and a branch, e.g. a
             law over all targets reading an argument named like a target whose
             cell has parameters.
@@ -741,17 +742,19 @@ def create_edge_params_template(
                 source=source, path=path, func=func, non_params=non_params
             )
             params_by_path.append((path, params))
+            kind = "regime law" if gate is None else "gate or fallback projection"
+            _fail_if_an_argument_names_another_regimes_variable(
+                # A gate and its projections run on the target's grid.
+                regime_name=source if gate is None else path[0],
+                branches=params,
+                variable_owners=variable_owners,
+                reader=(
+                    f"The {kind} of '{source}' (at "
+                    f"{user_path(path=(EDGES, source, *path))})"
+                ),
+            )
             if gate is None:
                 law_params_by_path.append((path, params))
-                _fail_if_an_argument_names_another_regimes_variable(
-                    regime_name=source,
-                    branches=params,
-                    variable_owners=variable_owners,
-                    reader=(
-                        f"The regime law of '{source}' (at "
-                        f"{user_path(path=(EDGES, source, *path))})"
-                    ),
-                )
             else:
                 # A gate or a projection is demanded wherever its edge is.
                 for param_name, annotation in params.items():
@@ -2283,13 +2286,11 @@ def _fail_if_an_argument_names_another_regimes_variable(
 ) -> None:
     """Raise if a discovered parameter names another regime's state or action.
 
-    A regime's callables run on its own grid, where another regime's states and
+    A callable runs on the grid of one regime, where another regime's states and
     actions have no value; the argument would silently become a parameter.
-    Gate predicates and route projections run on their target's grid and are
-    not passed here.
 
     Args:
-        regime_name: The regime whose callables read the arguments.
+        regime_name: The regime on whose grid the callables run.
         branches: Discovered parameters, nested below the path of the callable
             that reads them.
         variable_owners: The regimes declaring each state or action of the model.
@@ -2345,10 +2346,10 @@ def _arguments_naming_another_regimes_variable(
         )
         errors.append(
             f"{introduction} reads '{key}', a state or action of regime(s) "
-            f"{owners} only. A regime's functions, constraints and laws run on its "
-            f"own states and actions, so the argument would silently become a "
-            f"parameter. Declare '{key}' in '{regime_name}' as a state, an action "
-            "or a function, or rename the argument if it is a parameter."
+            f"{owners} only. It is evaluated on the states and actions of "
+            f"'{regime_name}', where '{key}' has no value, so the argument would "
+            f"silently become a parameter. Declare '{key}' in '{regime_name}', or "
+            "rename the argument if it is a parameter."
         )
     return tuple(errors)
 
