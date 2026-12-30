@@ -752,18 +752,14 @@ def _projection_reads(
 def _copied_cells(
     *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[_FrameCell]:
-    """Parent frame cells whose values a query's own rows copy."""
+    """Parent frame cells whose values a query's own or observed rows copy."""
     node = definitions[key]
-    plan = _plan(node=node)
-    if plan is None or not node.ancestors:
+    if not node.ancestors:
         return frozenset()
     parent = node.ancestors[-1]
-    own = frozenset(
-        shock for _, binding, _ in plan.bindings for shock in binding.group.shocks
-    )
     return frozenset(
         (parent, shock)
-        for shock in own
+        for shock in _frame_shocks(key=key, definitions=definitions)
         & node.read.price_information
         & _frame_shocks(key=parent, definitions=definitions)
     )
@@ -1973,6 +1969,9 @@ class InformationQueryCell:
         lane, reading the producer's stand-in state rather than an unusable
         projection.
 
+        Where the observer's caller sees the group too, every row holds the
+        caller's draw: a shock group has one draw per agent and period.
+
         A floating `row` is a uniform: the group's node is drawn with it, and
         the weights gain the factor that scales the node's mass to the group
         total.
@@ -1992,6 +1991,8 @@ class InformationQueryCell:
             }
         )
 
+        caller = observer.ancestors[-1] if observer.ancestors else None
+        seen = None if caller is None else frames[caller]
         drawn = jnp.issubdtype(row.dtype, jnp.floating)
         active = _observation_available(
             node=observer,
@@ -2032,6 +2033,19 @@ class InformationQueryCell:
                     }
                 ),
                 indices=site.indices,
+                observation=seen,
+                observed=frozenset(
+                    observed
+                    & observer.read.price_information
+                    & (frozenset() if seen is None else seen.physical.keys())
+                ),
+                source_bindings=frozendict()
+                if caller is None
+                else _bindings(
+                    node=self.definitions[caller],
+                    definitions=self.definitions,
+                    period=self.definitions[caller].read.period,
+                ),
             )
             params = law_parameters(params=produced.source_params[group])
             informative = law_informativeness(

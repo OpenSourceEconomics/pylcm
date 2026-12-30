@@ -446,6 +446,7 @@ def _observed_shock_models() -> dict[str, Callable[[], ModelAndParams]]:
         "utility_reads",
         "helper_reads",
         "all_draw",
+        "couple_lacks",
     )
     return {
         f"observed_divorce_{variant}": functools.partial(
@@ -945,18 +946,6 @@ def test_the_choice_to_leave_uses_the_offer_it_observes(
     model = _model_of_leaving(observes=observes)
     values = model.solve(params={}, log_level="off").values
     aaae(np.asarray(values[0]["stay"]).ravel(), [expected], decimal=DECIMAL_PRECISION)
-
-
-def test_a_formed_couple_that_observes_a_shock_it_does_not_draw_is_refused() -> None:
-    """The couple observes the `mood` of a divorced woman and does not draw it.
-
-    `GridSearch` gives the couple's decision a draw of its own there, not the draw the
-    formation sees, so the formation is refused.
-    """
-    with _factored_regimes():
-        model, params = fm.observed_formation_model("couple_lacks")
-    with pytest.raises(UnsupportedModelError, match="which apart_her draws and the"):
-        model.solve(params=params, log_level="off")
 
 
 def test_a_composition_action_into_another_stage_is_refused() -> None:

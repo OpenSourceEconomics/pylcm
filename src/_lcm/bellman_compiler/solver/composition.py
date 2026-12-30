@@ -1104,32 +1104,6 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         )
         return bind(fn=fn, name=path, ctx=ctx, dag_names=dag), path
 
-    def refuse_a_draw_the_couple_lacks(
-        *, couple: ModelContext, destination: RegimeName
-    ) -> None:
-        """Refuse a formed couple that observes a shock only its destination draws.
-
-        `GridSearch` gives the couple's decision a draw of its own there, apart from
-        the draw of the same group that the formation sees; one draw for all would
-        give another value.
-        """
-        action = cast("CompositionAction", couple.user.composition_action)
-        drawn_here = set(couple.user.shocks)
-        plan = contexts[destination].current_iid_plans.get(period)
-        apart = tuple(
-            group
-            for group, binding, _ in (() if plan is None else plan.bindings)
-            if group not in drawn_here
-            and not set(binding.group.order).isdisjoint(action.observes)
-        )
-        if apart:
-            msg = (
-                f"its formation reads {couple.regime}, which observes the "
-                f"shock group(s) {list(apart)}, which {destination} draws and the "
-                "couple does not"
-            )
-            raise NotRepresentable(msg)
-
     def with_rule(
         *,
         ctx: ModelContext,
@@ -1159,8 +1133,6 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         adjustments = {}
         for member in ctx.user.members:
             d = declaration.destinations[member]
-            if not full:
-                refuse_a_draw_the_couple_lacks(couple=ctx, destination=d.regime)
             prefix = f"composition_action__destinations__{member}"
             answer = raw(
                 regime=d.regime,

@@ -5,6 +5,18 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `FactoredGridSearch` solves composition actions that see a destination's shocks
+
+- A composition action may observe a shock that only its destinations draw, and a regime
+  and its destinations may draw the same shock group. Before, `FactoredGridSearch`
+  refused both.
+
+### Fix: a formed couple sees the same draw as the single who forms it
+
+- `GridSearch` returned a wrong value where a couple formed by `Consent` observes a
+  shock that only its destination draws, and the single who forms the couple sees that
+  shock too. The couple got a second, independent draw. It now sees the single's.
+
 ### `FactoredGridSearch` takes your own Koopmans aggregator
 
 - A regime's `koopmans_aggregator` can now be any function, and it can be `Phased` or

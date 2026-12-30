@@ -883,6 +883,14 @@ def _group_origin(
             return None
         (group,) = groups
         if group in parent.observation_sources:
+            if parent.ancestors and shocks <= (
+                parent.read.price_information
+                & _parent_sources(
+                    parent=definitions[parent.ancestors[-1]], definitions=definitions
+                ).keys()
+            ):
+                current = parent_key
+                continue
             return parent_key, group
         plan = parent.context.current_iid_plans.get(parent.read.period)
         columns = [
