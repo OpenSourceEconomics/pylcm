@@ -801,6 +801,7 @@ def _interp_between_nodes(
     - A `-inf` endpoint yields `-inf` wherever it carries positive weight
       (instead of the NaN of `fp_lower + rel * (fp_upper - fp_lower)`) and
       contributes exactly nothing at weight zero.
+    - Two equal finite endpoints yield exactly their common value.
 
     Args:
         x_query: Point(s) at which to evaluate the interpolant.
@@ -850,6 +851,13 @@ def _interp_between_nodes(
     # Brackets with a non-finite endpoint (`-inf` infeasible values) keep the
     # clamped read, and a zero-width kink bracket never extends.
     finite_pair = jnp.isfinite(fp_lower) & jnp.isfinite(fp_upper)
+    # The blend of two equal values can round to a number next to them, and
+    # savings at the borrowing limit would then violate it. This form cannot.
+    linear = jnp.where(
+        finite_pair & (fp_lower == fp_upper),
+        fp_lower + relative_position * (fp_upper - fp_lower),
+        linear,
+    )
     extension = jnp.where(
         finite_pair & (bracket_width != 0.0) & (raw_position < 0.0),
         (raw_position - relative_position) * (fp_upper - fp_lower),

@@ -7,6 +7,7 @@ File presence, rather than loadability, distinguishes a supported absence from a
 present-but-broken build.
 """
 
+import dataclasses
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -278,6 +279,11 @@ def test_a_nested_regime_reports_its_inner_exact_backend_as_unavailable(
 ) -> None:
     """A NEGM regime carries its inner solver's capability gate to model build."""
     monkeypatch.setattr(ffi, "kernel_available_for_current_backend", lambda: False)
+    solver = negm_kinked_toy.NEGM_SOLVER
+    inner = dataclasses.replace(solver.inner, envelope=ExactEnvelope())
+    monkeypatch.setattr(
+        negm_kinked_toy, "NEGM_SOLVER", dataclasses.replace(solver, inner=inner)
+    )
 
     with pytest.raises(ExactAffineKernelUnavailableError, match="ExactEnvelope"):
         negm_kinked_toy.build_model()

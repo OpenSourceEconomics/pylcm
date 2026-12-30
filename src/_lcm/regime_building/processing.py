@@ -420,7 +420,7 @@ lazy from _lcm.simulation.composition_actions import (
     install_composition_simulation_queries,
 )
 lazy from _lcm.simulation.program_arguments import ACTIVE_AGENTS_ARGUMENT
-lazy from _lcm.solution.dcegm import ExactEnvelope, _BoundDCEGM
+lazy from _lcm.solution.dcegm import ExactEnvelope, SegmentEnvelope, _BoundDCEGM
 lazy from _lcm.solution.egm import _BoundEGM
 lazy from _lcm.solution.feasibility import (
     BoundedResult,
@@ -2037,12 +2037,15 @@ def _prepare_dcegm_query_models(
         has_predicates = any(target not in bound_names for target in phase.constraints)
         dynamic_floor = any(bound.kind == "dag" for bound in bounds)
         if not dynamic_floor and not (
-            has_predicates and isinstance(solver.envelope, ExactEnvelope)
+            has_predicates
+            and isinstance(solver.envelope, SegmentEnvelope | ExactEnvelope)
         ):
             continue
-        if not isinstance(solver.envelope, ExactEnvelope):
+        if not isinstance(solver.envelope, SegmentEnvelope | ExactEnvelope):
             raise RegimeInitializationError(
-                "DC query provenance requires ExactEnvelope."
+                "A borrowing limit computed by a function requires "
+                "`SegmentEnvelope` or `ExactEnvelope`, but regime "
+                f"{name!r} uses `{type(solver.envelope).__name__}`."
             )
         installed_bound = bounds[0] if bounds else solver.post_decision_bound
         if installed_bound is None:

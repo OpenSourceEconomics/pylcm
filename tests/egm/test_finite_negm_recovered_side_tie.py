@@ -11,7 +11,7 @@ from _lcm.egm.finite_negm_query import _read_finite_native_row
 from _lcm.egm.query_data import EGMQueryData, QueryNodeKind, select_query_data
 from _lcm.egm.upper_envelope.segment_envelope import (
     OwnedEnvelope,
-    refine_envelope_exact,
+    refine_segment_envelope,
 )
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 from tests.egm._finite_germ_oracle import _emitted_row
@@ -27,14 +27,16 @@ def test_right_identical_ordinary_tie_goes_to_the_lowest_outer_index() -> None:
     topology = query.model.authority.row_topology
     assert topology is not None
     capacity = query.model.authority.row_capacity
-    first = refine_envelope_exact(
+    first = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray([0.25, 1.25, 0.75, 1.75]),
         policy=jnp.asarray([0.125, 1.0, 0.25, 1.0]),
         value=jnp.asarray([0.0, 2.0, -0.5, 0.5]),
         savings=jnp.asarray([0.125, 0.25, 0.5, 0.75]),
         n_refined=capacity,
     )
-    second = refine_envelope_exact(
+    second = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray([0.75, 1.25, 1.75]),
         policy=jnp.asarray([0.25, 0.625, 1.0]),
         value=jnp.asarray([-0.5, 0.0, 0.5]),

@@ -9,7 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from _lcm.egm.upper_envelope.segment_envelope import refine_segment_envelope
 from lcm.typing import Float1D
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, assert_agrees_to_ulp
 
@@ -38,7 +38,8 @@ def test_published_row_agrees_across_cell_widths(cell_width: int) -> None:
     """Every width publishes the same row as a serial cell scan."""
     dtype = np.float64 if jax.config.jax_enable_x64 else np.float32
     endog_grid, policy, value = _wiggly_chain(dtype)
-    expected = refine_envelope_exact(
+    expected = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=endog_grid,
         policy=policy,
         value=value,
@@ -46,7 +47,8 @@ def test_published_row_agrees_across_cell_widths(cell_width: int) -> None:
         max_runs=8,
         cell_width=1,
     )
-    got = refine_envelope_exact(
+    got = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=endog_grid,
         policy=policy,
         value=value,

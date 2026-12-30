@@ -29,7 +29,7 @@ from _lcm.egm.upper_envelope._exact_affine.ffi import (
     certified_affine_compare,
 )
 from _lcm.egm.upper_envelope.cell_hull import hull_owners
-from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from _lcm.egm.upper_envelope.segment_envelope import refine_segment_envelope
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, X64_ENABLED
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
@@ -44,8 +44,13 @@ _OUTGOING_X0, _OUTGOING_X1 = 0.0, 1.0
 _OUTGOING_V0 = 0.0
 
 _REFINE = jax.jit(
-    lambda grid, policy, value: refine_envelope_exact(
-        endog_grid=grid, policy=policy, value=value, n_refined=8, max_runs=4
+    lambda grid, policy, value: refine_segment_envelope(
+        arithmetic="certified",
+        endog_grid=grid,
+        policy=policy,
+        value=value,
+        n_refined=8,
+        max_runs=4,
     )
 )
 
@@ -55,7 +60,8 @@ _LEVEL_ROW_GRID = (88.11295, 94.20885, 89.98355, 95.5522)
 _LEVEL_ROW_N_REFINED = 16
 
 _REFINE_LEVEL_ROW = jax.jit(
-    lambda grid, policy, value: refine_envelope_exact(
+    lambda grid, policy, value: refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=grid,
         policy=policy,
         value=value,
@@ -256,6 +262,7 @@ def _common_level_cells(n_cases: int) -> _Cells:
     hull = jax.jit(
         jax.vmap(
             lambda cell_left, cell_right, grid, value: hull_owners(
+                arithmetic="certified",
                 left=cell_left,
                 right=cell_right,
                 live=jnp.asarray([True, True]),

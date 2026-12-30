@@ -62,6 +62,7 @@ def test_line_read_publishes_a_subnormal_result_from_normal_endpoints(
     assert exact == Fraction(float(smallest_subnormal))
 
     published, status = _line_read(
+        arithmetic="certified",
         low=jnp.asarray(0, dtype=jnp.int32),
         high=jnp.asarray(1, dtype=jnp.int32),
         x_query=jnp.asarray(0.5, dtype=dtype),
@@ -82,6 +83,7 @@ def test_line_read_returns_the_stored_ordinate_at_a_node(dtype: DTypeLike) -> No
     ordinate = jnp.asarray([2.5, -7.25], dtype=dtype)
 
     at_low, status = _line_read(
+        arithmetic="certified",
         low=jnp.asarray(0, dtype=jnp.int32),
         high=jnp.asarray(1, dtype=jnp.int32),
         x_query=endog_grid[0],
@@ -109,6 +111,7 @@ def test_line_read_is_correctly_rounded_on_an_ordinary_link(dtype: DTypeLike) ->
     expected = np.asarray(float(exact), dtype=numpy_dtype)
 
     published, status = _line_read(
+        arithmetic="certified",
         low=jnp.asarray(0, dtype=jnp.int32),
         high=jnp.asarray(1, dtype=jnp.int32),
         x_query=x_query,

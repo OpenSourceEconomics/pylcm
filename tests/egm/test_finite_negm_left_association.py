@@ -17,7 +17,7 @@ from _lcm.egm.query_data import EGMQueryData, QueryNodeKind
 from _lcm.egm.upper_envelope.segment_envelope import (
     DEFAULT_MAX_RUNS,
     OwnedEnvelope,
-    refine_envelope_exact,
+    refine_segment_envelope,
 )
 from lcm.typing import FloatND
 from tests.conftest import DECIMAL_PRECISION, EXACT_KERNEL_SKIP_REASON
@@ -56,7 +56,8 @@ def _read(*, emitted: OwnedEnvelope, marginal: FloatND) -> _FiniteRowRead:
 
 
 def _duplicate_with_distinct_savings() -> _FiniteRowRead:
-    emitted = refine_envelope_exact(
+    emitted = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray([0.0, 1.0, 0.0, 2.0]),
         policy=jnp.asarray([0.0, 0.5, 0.0, 1.0]),
         value=jnp.asarray([0.0, 2.0, 0.0, 1.0]),
@@ -87,7 +88,8 @@ def _duplicate_with_distinct_savings() -> _FiniteRowRead:
 
 
 def _terminal_with_legal_saving() -> _FiniteRowRead:
-    emitted = refine_envelope_exact(
+    emitted = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray([0.5, 1.0]),
         policy=jnp.asarray([0.0, 0.5]),
         value=jnp.asarray([0.0, 0.5]),

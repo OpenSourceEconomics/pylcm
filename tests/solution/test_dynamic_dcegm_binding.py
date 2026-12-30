@@ -408,9 +408,12 @@ def test_dc_query_preparation_preserves_target_period_specialization(
 def test_feature_dc_query_preparation_refuses_non_exact_envelope(
     *, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Run provenance requires the declared exact-envelope compiler route."""
+    """A computed borrowing limit requires an envelope that records line owners."""
     processor = _capture_processor(monkeypatch=monkeypatch, exact=False)
-    with pytest.raises(RegimeInitializationError, match="requires ExactEnvelope"):
+    with pytest.raises(
+        RegimeInitializationError,
+        match=r"requires `SegmentEnvelope` or `ExactEnvelope`.*uses `RFCEnvelope`",
+    ):
         processing._prepare_dcegm_query_models(processor=processor)
 
 

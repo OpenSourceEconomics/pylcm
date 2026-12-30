@@ -509,11 +509,9 @@ def _unsupported_notes(bodies: frozendict[FunctionName, Facts]) -> tuple[str, ..
 
 
 def _dtype(*, ctx: ModelContext, name: ParameterName) -> DTypeLike:
-    if name == "period":
-        return jnp.int32
-    if name == "age":
-        # the age the functions read, as pylcm hands it (whole years are integers)
-        return jnp.asarray(ctx.ages[0]).dtype
+    known = ctx.input_dtype(name)
+    if known is not None:
+        return known
     g = ctx.grids.get(name)
     if g is not None and is_discrete(g):
         return jnp.int32
@@ -1380,7 +1378,8 @@ def _support_node(
     as for any other draw.
     """
     shape = jax.eval_shape(
-        lambda: fn(params, **{a: example_input(d) for a, d in dtypes.items()})
+        lambda inputs: fn(params, **inputs),
+        frozendict({a: example_input(d) for a, d in dtypes.items()}),
     )
     leaves, treedef = jax.tree.flatten(shape)
     if not leaves or any(not leaf.shape for leaf in leaves):

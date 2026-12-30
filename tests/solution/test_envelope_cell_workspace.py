@@ -19,7 +19,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from _lcm.egm.upper_envelope.segment_envelope import refine_segment_envelope
 from lcm.typing import Float1D, Float2D, ScalarInt
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, assert_agrees_to_ulp
 
@@ -86,7 +86,8 @@ def test_no_capacity_by_row_array_is_materialized(
     def refine(
         g: Float1D, p: Float1D, v: Float1D
     ) -> tuple[Float1D, Float1D, Float1D, ScalarInt]:
-        return refine_envelope_exact(
+        return refine_segment_envelope(
+            arithmetic="certified",
             endog_grid=g,
             policy=p,
             value=v,
@@ -124,7 +125,8 @@ def test_the_published_row_does_not_depend_on_the_chunk(cell_width: int) -> None
 
     def refine(batch: int) -> tuple[Float1D, Float1D, Float1D, ScalarInt]:
         return jax.jit(
-            lambda g, p, v: refine_envelope_exact(
+            lambda g, p, v: refine_segment_envelope(
+                arithmetic="certified",
                 endog_grid=g,
                 policy=p,
                 value=v,

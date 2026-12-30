@@ -458,10 +458,10 @@ processes make plain `EGM` ineligible.
 Named current-IID shocks in a DC-EGM regime are solved on the node-state axis; see
 [Named current-IID shocks in endogenous-grid regimes](#current-iid-egm).
 
-The supported typed envelope configurations are `ExactEnvelope`, `FUESEnvelope`,
-`RFCEnvelope`, and `LTMEnvelope`; MSS was removed, and envelopes maintained outside
-pylcm are planned in [issue #632](https://github.com/OpenSourceEconomics/pylcm/issues/632).
-String selectors are not part of the public API. Exact-envelope node cells are tiled
+The supported typed envelope configurations are `SegmentEnvelope` (the default),
+`ExactEnvelope`, `FUESEnvelope`, `RFCEnvelope`, and `LTMEnvelope`; MSS was removed.
+String selectors are not part of the public API. The node cells of `SegmentEnvelope` and
+`ExactEnvelope` are tiled
 through the model's `ExecutionConfig(axis_widths={"envelope_cell": width})`; the axis is
 exported as `ENVELOPE_CELL_AXIS`. FUES uses a fixed scan unroll factor of one, recorded
 in the compiled program identity. See [Upper envelopes](envelopes.md) for their distinct
@@ -492,7 +492,8 @@ value and replay programs declare, and the width is fixed with
 - `savings_point` tiles the per-savings-node continuation, the dominant working buffer.
 - `euler_point` tiles the per-node solve of the asset-row kernel, which runs when a
   savings-stage function reads the current Euler state.
-- `envelope_cell` tiles adjacent-candidate resource cells inside the exact envelope;
+- `envelope_cell` tiles adjacent-candidate resource cells inside `SegmentEnvelope` and
+  `ExactEnvelope`;
   other envelope backends declare no such loop.
 
 The last four concatenate their tiles rather than folding them, so every width names

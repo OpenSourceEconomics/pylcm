@@ -8,9 +8,10 @@ from lcm.solvers import (
     FUESEnvelope,
     LTMEnvelope,
     RFCEnvelope,
+    SegmentEnvelope,
 )
 
-type EnvelopeName = Literal["exact", "fues", "rfc", "ltm"]
+type EnvelopeName = Literal["segment", "exact", "fues", "rfc", "ltm"]
 
 
 def envelope_config(value: EnvelopeName | EnvelopeConfig) -> EnvelopeConfig:
@@ -18,6 +19,7 @@ def envelope_config(value: EnvelopeName | EnvelopeConfig) -> EnvelopeConfig:
     if not isinstance(value, str):
         return value
     constructors = {
+        "segment": SegmentEnvelope,
         "exact": ExactEnvelope,
         "fues": FUESEnvelope,
         "rfc": RFCEnvelope,

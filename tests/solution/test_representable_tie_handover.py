@@ -20,7 +20,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from _lcm.egm.upper_envelope.segment_envelope import refine_segment_envelope
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
@@ -54,8 +54,13 @@ def _refine(
     *, grid: np.ndarray, policy: np.ndarray, value: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
     refined = jax.jit(
-        lambda g, p, v: refine_envelope_exact(
-            endog_grid=g, policy=p, value=v, n_refined=12, max_runs=4
+        lambda g, p, v: refine_segment_envelope(
+            arithmetic="certified",
+            endog_grid=g,
+            policy=p,
+            value=v,
+            n_refined=12,
+            max_runs=4,
         )
     )(jnp.asarray(grid), jnp.asarray(policy), jnp.asarray(value))
     out_grid, out_policy, _out_value, n_kept = refined

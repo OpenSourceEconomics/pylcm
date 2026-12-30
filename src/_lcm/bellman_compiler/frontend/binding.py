@@ -31,12 +31,13 @@ from _lcm.bellman_compiler.ir.params import (
     joined,
 )
 from _lcm.params.mapping_leaf import MappingLeaf
-from _lcm.typing import ArgumentTree, HostArray, ParamsLeaf
+from _lcm.typing import ArgumentTree, HostArray, ParamsLeaf, ReferenceName
 from lcm.typing import (
     FloatND,
     FunctionName,
     ParameterName,
     RegimeName,
+    ValueND,
 )
 
 
@@ -143,6 +144,27 @@ def _foreign_parameter(
     return None
 
 
+def _shock_law_parameter(
+    *, ctx: ModelContext, name: FunctionName, key: ParameterName
+) -> ParamAddress | None:
+    """Return the parameter of a function that only the regime's shock laws read.
+
+    pylcm gives such a function no parameter in the regime: each shock group whose law
+    reads it holds its own. The laws are evaluated with their group's parameters, not
+    through this binding, so where several groups read the function any of them serves.
+    """
+    if ctx.current_plan is None:
+        return None
+    return next(
+        (
+            (group, key)
+            for group, binding, _ in ctx.current_plan.bindings
+            if name in binding.helper_order and key in ctx.flat.get(group, {})
+        ),
+        None,
+    )
+
+
 def bind(
     *,
     fn: Function,
@@ -173,7 +195,9 @@ def bind(
         found = next(((regime, k) for k in keys if k in own), None)
         fixed_key = next((k for k in keys if k in ctx.fixed), None)
         if found is None and fixed_key is None:
-            found = _foreign_parameter(flat=ctx.flat, keys=keys)
+            found = _shock_law_parameter(
+                ctx=ctx, name=name, key=a
+            ) or _foreign_parameter(flat=ctx.flat, keys=keys)
         if found is not None:
             runtime[a] = found
         elif fixed_key is not None:
@@ -192,6 +216,16 @@ def bind(
         free=free,
         edge_rows=edge_rows,
     )
+
+
+def _example_value(*, ctx: ModelContext, name: ReferenceName) -> ValueND:
+    """Return a value of the dtype the regime transition law gets for an input."""
+    if name in ctx.grids:
+        return jnp.asarray(ctx.grids[name][0])
+    if name == "age":
+        return jnp.asarray(ctx.ages[0])
+    dtype = ctx.input_dtype(name)
+    return jnp.asarray(0, jnp.int32 if dtype is None else dtype)
 
 
 def regime_probabilities(ctx: ModelContext) -> frozendict[RegimeName, Pick]:
@@ -232,13 +266,7 @@ def regime_probabilities(ctx: ModelContext) -> frozendict[RegimeName, Pick]:
         free=free,
     )
     probe = bound(
-        Params(flat=ctx.flat),
-        **{
-            a: jnp.asarray(ctx.grids[a][0])
-            if a in ctx.grids
-            else jnp.asarray(0, jnp.int32)
-            for a in free
-        },
+        Params(flat=ctx.flat), **{a: _example_value(ctx=ctx, name=a) for a in free}
     )
     return frozendict({t: Pick(probabilities=bound, target=t) for t in probe})
 

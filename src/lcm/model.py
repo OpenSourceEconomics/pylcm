@@ -489,6 +489,7 @@ from lcm.solvers import (
     ExactEnvelope,
     FactoredGridSearch,
     GridSearch,
+    SegmentEnvelope,
     Solver,
 )
 from lcm.transition import (
@@ -3547,7 +3548,7 @@ class Model:
         except InvalidValueFunctionError as exc:
             regime = self._user_regimes.get(exc.regime_name or "")
             if regime is not None and (
-                hint := _exact_envelope_capacity_hint(solver=regime.solver)
+                hint := _segment_envelope_capacity_hint(solver=regime.solver)
             ):
                 exc.add_note(hint)
             if log_path is not None and exc.partial_solution is not None:
@@ -8293,23 +8294,27 @@ def _leading_rows(*, array: jax.Array, n_rows: int) -> jax.Array:
     return array[:n_rows]
 
 
-def _exact_envelope_capacity_hint(*, solver: Solver | None) -> str:
-    """Name the exact envelope's run capacity as a NaN cause, where it solves.
+def _segment_envelope_capacity_hint(*, solver: Solver | None) -> str:
+    """Name the segment envelope's run capacity as a NaN cause, where it solves.
 
-    `ExactEnvelope` NaN-poisons a row whose candidate chain stacks more runs over
-    one resource cell than `max_runs` holds, rather than publish a guess. The
-    kernel does not report which cause poisoned a row, so the hint names the
-    capacity for every DC-EGM or NEGM regime that uses this envelope.
+    `SegmentEnvelope` and `ExactEnvelope` NaN-poison a row whose candidate chain
+    stacks more runs over one resource cell than `max_runs` holds, rather than
+    publish a guess. The kernel does not report which cause poisoned a row, so the
+    hint names the capacity for every DC-EGM or NEGM regime that uses one of these
+    envelopes.
     """
     dcegm = solver.inner if isinstance(solver, NEGM) else solver
-    if not isinstance(dcegm, DCEGM) or not isinstance(dcegm.envelope, ExactEnvelope):
+    if not isinstance(dcegm, DCEGM) or not isinstance(
+        dcegm.envelope, SegmentEnvelope | ExactEnvelope
+    ):
         return ""
+    name = type(dcegm.envelope).__name__
     return (
-        f"This regime's upper envelope is `ExactEnvelope(max_runs="
+        f"This regime's upper envelope is `{name}(max_runs="
         f"{dcegm.envelope.max_runs})`. It NaN-poisons a row whose candidate chain "
         f"covers one resource cell with more than {dcegm.envelope.max_runs} runs, so "
         "NaN values (often all of them) can mean that capacity was exceeded. If the "
-        "causes above do not apply, raise `ExactEnvelope(max_runs=...)`."
+        f"causes above do not apply, raise `{name}(max_runs=...)`."
     )
 
 

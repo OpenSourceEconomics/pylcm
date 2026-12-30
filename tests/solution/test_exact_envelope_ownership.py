@@ -16,7 +16,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from _lcm.egm.upper_envelope.segment_envelope import refine_segment_envelope
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
@@ -37,8 +37,13 @@ def _refine(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
     """Refine one candidate chain under jit and drop the NaN padding."""
     out_grid, out_policy, out_value, n_kept = jax.jit(
-        lambda g, p, v: refine_envelope_exact(
-            endog_grid=g, policy=p, value=v, n_refined=n_refined, max_runs=max_runs
+        lambda g, p, v: refine_segment_envelope(
+            arithmetic="certified",
+            endog_grid=g,
+            policy=p,
+            value=v,
+            n_refined=n_refined,
+            max_runs=max_runs,
         )
     )(jnp.asarray(grid), jnp.asarray(policy), jnp.asarray(value))
     keep = int(n_kept)
