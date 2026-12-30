@@ -19,6 +19,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - Such a model is refused when it is built if the shock's law can differ between the
   regimes that draw it, for example because it reads a state that a divorce changes.
 
+### Fix: a composition action may read an age-specialized function
+
+- A model whose composition action reads an `AgeSpecializedFunction` through `functions`
+  could not be built, or `GridSearch` stopped with a `KeyError`. It is now solved, with
+  the function of each age.
+
 ### `FactoredGridSearch` takes your own Koopmans aggregator
 
 - A regime's `koopmans_aggregator` can now be any function, and it can be `Phased` or

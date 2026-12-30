@@ -42,6 +42,7 @@ from _lcm.policy_queries import (
     gated_query_targets,
 )
 from _lcm.query_information import default_chunk_size
+from _lcm.regime_building.age_normalization import resolve_periodized_nodes
 from _lcm.regime_building.collective import landing_member_index
 from _lcm.renegotiation import (
     ClippedDefault,
@@ -54,7 +55,12 @@ from _lcm.shock_registry import ShockBinding
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.solution.grid_search import GridSearch
 from _lcm.time import landing_step, period_of_step
-from _lcm.typing import PytreeValue, QualifiedName, QueryKey
+from _lcm.typing import (
+    EconFunctionsMapping,
+    PytreeValue,
+    QualifiedName,
+    QueryKey,
+)
 from _lcm.utils.containers import by_position, in_message_order, unique_in_order
 from _lcm.utils.functools import (
     ComposedProjection,
@@ -692,6 +698,10 @@ class _QueryGraphBuilder:
         when the model's function is bound unchanged (see `_BoundGraph.declared`).
         """
         context = self.contexts[owner]
+        functions = cast(
+            "EconFunctionsMapping",
+            resolve_periodized_nodes(mapping=context.functions, period=self.period),
+        )
         # A projection returns one state value. Preserve the identity of a
         # leaf function so that it does not capture an unrelated helper DAG.
         renamed = _rename_params_to_qnames(
@@ -703,10 +713,10 @@ class _QueryGraphBuilder:
         combined = renamed
         if not inspect.isfunction(renamed) or (
             inspect.signature(renamed).parameters.keys()
-            & (context.functions.keys() | {"_lcm_composition_result"})
+            & (functions.keys() | {"_lcm_composition_result"})
         ):
             combined = concatenate_functions(
-                functions={**context.functions, "_lcm_composition_result": renamed},
+                functions={**functions, "_lcm_composition_result": renamed},
                 targets="_lcm_composition_result",
                 enforce_signature=False,
                 set_annotations=True,

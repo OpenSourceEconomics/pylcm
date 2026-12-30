@@ -1072,17 +1072,14 @@ def _by_offer(*, listens: BoolND) -> BoolND:
     return listens
 
 
-def _by_unannotated_offer(*, listens) -> BoolND:  # noqa: ANN001 - an age-specialized function has no return type to match
-    return listens
-
-
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
 @pytest.mark.parametrize("age_specialized", [False, True])
 def test_a_decision_sees_a_shock_that_a_helper_of_its_rule_reads(
-    *, age_specialized: bool
+    *, solver: Solver, age_specialized: bool
 ) -> None:
     """`available` reads the offer through `listens`: E max(0, offer) = 0.5."""
     value = _solve_departure(
-        solver=FactoredGridSearch(),
+        solver=solver,
         stay=Regime(
             functions={
                 "utility": _outside_utility,
@@ -1093,14 +1090,55 @@ def test_a_decision_sees_a_shock_that_a_helper_of_its_rule_reads(
                 else _offer_is_finite,
             },
             shocks=("offers",),
-            composition_action=_departure(
-                available=_by_unannotated_offer if age_specialized else _by_offer
-            ),
+            composition_action=_departure(available=_by_offer),
         ),
         leave=Regime(functions={"utility": _offered_utility}, shocks=("offers",)),
         shocks={"offers": _standard_normals("offer")},
     )
     aaae(value, [0.5], decimal=DECIMAL_PRECISION)
+
+
+def _never(*, offer: FloatND) -> BoolND:
+    return jnp.zeros_like(offer, dtype=bool)
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+def test_a_rule_reads_the_helper_of_its_own_age(solver: Solver) -> None:
+    """Leaving is open at age 0 only: E max(0, offer) = 0.5 there, and 0 later.
+
+    The rule is the only reader of the age-specialized helper.
+    """
+    model = Model(
+        ages=AgeGrid(exact_values=(0, 1, 2, 3)),
+        regimes={
+            "stay": Regime(
+                functions={
+                    "utility": _outside_utility,
+                    "listens": AgeSpecializedFunction(
+                        build=lambda age: _offer_is_finite if age == 0 else _never,
+                        signature=lambda age: age == 0,
+                    ),
+                },
+                shocks=("offers",),
+                composition_action=_departure(available=_by_offer),
+                solver=solver,
+            ),
+            "leave": Regime(
+                functions={"utility": _offered_utility}, shocks=("offers",)
+            ),
+            "end": Regime(functions={"utility": _outside_utility}),
+        },
+        regime_id_class=_DepartureRegimeId,
+        initial_nodes=InitialNodes(by_age={0: ("stay",)}),
+        edges={"stay": {"stay": (0, 1), "end": 2}, "leave": {"end": (0, 1, 2)}},
+        shocks={"offers": _standard_normals("offer")},
+    )
+    values = model.solve(params={"discount_factor": 1.0}, log_level="off").values
+    aaae(
+        np.array([np.asarray(values[period]["stay"]).item() for period in range(3)]),
+        [0.5, 0.0, 0.0],
+        decimal=DECIMAL_PRECISION,
+    )
 
 
 def test_an_invalid_law_of_a_shock_only_the_destination_draws_is_reported() -> None:
