@@ -33,6 +33,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   to about 3e-4. With 1,000 or more savings points, the solve could also stop with
   `query_coverage_missing`.
 
+### `FactoredGridSearch` solves four kinds of models it stopped on
+
+`GridSearch` already solved these models. No values change.
+
+- The support of a `JointTransition` may read `age` or `period`.
+- A utility may add a term in a continuous shock and a term in a `Discrete` one.
+- The laws of several shock groups may read parameters of the same name through
+  functions of the regime. The solve used to stop with "belongs to multiple regimes".
+- A regime transition law with type checks at run time now gets `age` with the type of
+  the model's ages. With ages that are not whole years, it used to get an integer.
+
 ### `NBEGM` compares candidates by their value only
 
 - With the default `envelope_arithmetic="ordinary"`, `NBEGM` now takes the candidate with

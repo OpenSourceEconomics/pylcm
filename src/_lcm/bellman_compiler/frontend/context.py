@@ -4,6 +4,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+import jax.numpy as jnp
+
 from _lcm.bellman_compiler.ir.graph import (
     VarName,
 )
@@ -11,9 +13,16 @@ from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.current_iid import CurrentIIDPlan
 from _lcm.grids import Grid
-from _lcm.typing import ArgumentTree, ParamsLeaf, QualifiedName, ReadOnlyHostArray
+from _lcm.typing import (
+    ArgumentTree,
+    ParamsLeaf,
+    QualifiedName,
+    ReadOnlyHostArray,
+    ReferenceName,
+)
 from lcm import Regime
 from lcm.regime import ActionEntry, FunctionEntry, StateEntry, StateTransitionEntry
+from lcm.shocks import Discrete
 from lcm.typing import (
     FloatND,
     FunctionName,
@@ -119,3 +128,27 @@ class ModelContext:
     def runtime_keys(self) -> frozendict[QualifiedName, ParamsLeaf]:
         """Return the regime's runtime parameters."""
         return self.flat.get(self.regime, frozendict())
+
+    def input_dtype(self, name: ReferenceName) -> jnp.dtype | None:
+        """Return the dtype pylcm hands a function for a time or shock input.
+
+        None for any other name.
+        """
+        if name == "period":
+            return jnp.dtype(jnp.int32)
+        if name == "age":
+            # whole years are integers
+            return jnp.asarray(self.ages[0]).dtype
+        if self.current_plan is None or name not in self.current_plan.physical_names:
+            return None
+        law = next(
+            binding.group.shocks[name]
+            for _, binding, _ in self.current_plan.bindings
+            if name in binding.group.shocks
+        )
+        # a discrete shock is realised as its category's code
+        return (
+            jnp.dtype(jnp.int32)
+            if isinstance(law, Discrete)
+            else jnp.result_type(float)
+        )
