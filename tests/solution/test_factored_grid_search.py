@@ -76,6 +76,7 @@ from _lcm.typing import ArgumentTree, EconFunctionArg
 from _lcm.zero_safe import scaled_lottery_mean
 from lcm import (
     AgeGrid,
+    AgeSpecializedFunction,
     Decoupled,
     DiscreteGrid,
     ExecutionConfig,
@@ -946,6 +947,180 @@ def test_the_choice_to_leave_uses_the_offer_it_observes(
     model = _model_of_leaving(observes=observes)
     values = model.solve(params={}, log_level="off").values
     aaae(np.asarray(values[0]["stay"]).ravel(), [expected], decimal=DECIMAL_PRECISION)
+
+
+@categorical(ordered=False)
+class _DepartureRegimeId:
+    stay: ScalarInt
+    leave: ScalarInt
+    end: ScalarInt
+
+
+@categorical(ordered=True)
+class _Barrier:
+    open: ScalarInt
+    closed: ScalarInt
+
+
+def _standard_normals(*names: str) -> lcm_shocks.ShockGroup:
+    """Independent standard normals, each with the nodes -1 and 1."""
+    return lcm_shocks.ShockGroup(
+        shocks={name: lcm_shocks.Normal(mu=0.0, sigma=1.0) for name in names},
+        nodes=lcm_shocks.Product(
+            **{name: lcm_shocks.GaussHermite(n=2) for name in names}
+        ),
+        order=names,
+    )
+
+
+def _solve_departure(
+    *,
+    solver: Solver,
+    stay: Regime,
+    leave: Regime,
+    shocks: Mapping[str, lcm_shocks.ShockGroup],
+    params: UserParams | None = None,
+) -> np.ndarray:
+    """Return the first period's value of `stay`, which may leave for `leave`."""
+    model = Model(
+        ages=AgeGrid(exact_values=(0, 1)),
+        regimes={
+            "stay": dataclasses.replace(stay, solver=solver),
+            "leave": leave,
+            "end": Regime(functions={"utility": _outside_utility}),
+        },
+        regime_id_class=_DepartureRegimeId,
+        initial_nodes=InitialNodes(by_age={0: ("stay",)}),
+        edges={"stay": {"end": 0}, "leave": {"end": 0}},
+        shocks=shocks,
+    )
+    solution = model.solve(
+        params={"discount_factor": 1.0, **(params or {})}, log_level="off"
+    )
+    return np.asarray(solution.values[0]["stay"]).ravel()
+
+
+def _departure(
+    *, observes: tuple[str, ...] = (), available: Callable[..., BoolND] | None = None
+) -> CompositionAction:
+    return CompositionAction(
+        destinations={"self": Destination(regime="leave", projection={})},
+        rule=PCOnActions(),
+        observes=observes,
+        available=available,
+    )
+
+
+def _ignores_the_weather(*, weather: FloatND) -> FloatND:
+    return 0.0 * weather
+
+
+def test_a_shock_group_the_decision_sees_in_part_is_refused() -> None:
+    """`stay` reads `weather` only; `offer` of the same group stays hidden from it."""
+    with pytest.raises(UnsupportedModelError, match=r"sees only .*'weather'.*'offers'"):
+        _solve_departure(
+            solver=FactoredGridSearch(),
+            stay=Regime(
+                functions={"utility": _ignores_the_weather},
+                shocks=("offers",),
+                composition_action=_departure(),
+            ),
+            leave=Regime(functions={"utility": _offered_utility}, shocks=("offers",)),
+            shocks={"offers": _standard_normals("weather", "offer")},
+        )
+
+
+def _barrier_is_open(*, barrier: DiscreteState) -> BoolND:
+    return barrier == _Barrier.open
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+def test_an_infeasible_shock_of_probability_zero_leaves_the_offer_open(
+    solver: Solver,
+) -> None:
+    """The barrier is never closed, so the value is E max(0, offer) = 0.5."""
+    value = _solve_departure(
+        solver=solver,
+        stay=Regime(
+            functions={"utility": _outside_utility},
+            composition_action=_departure(observes=("offer",)),
+        ),
+        leave=Regime(
+            functions={"utility": _offered_utility},
+            constraints={"open": _barrier_is_open},
+            shocks=("offers", "barriers"),
+        ),
+        shocks={
+            "offers": _standard_normals("offer"),
+            "barriers": lcm_shocks.ShockGroup(
+                shocks={
+                    "barrier": lcm_shocks.Discrete(
+                        categories=_Barrier, probs=jnp.array([1.0, 0.0])
+                    )
+                }
+            ),
+        },
+    )
+    aaae(value, [0.5], decimal=DECIMAL_PRECISION)
+
+
+def _offer_is_finite(*, offer: FloatND) -> BoolND:
+    return jnp.isfinite(offer)
+
+
+def _by_offer(*, listens: BoolND) -> BoolND:
+    return listens
+
+
+def _by_unannotated_offer(*, listens) -> BoolND:  # noqa: ANN001 - an age-specialized function has no return type to match
+    return listens
+
+
+@pytest.mark.parametrize("age_specialized", [False, True])
+def test_a_decision_sees_a_shock_that_a_helper_of_its_rule_reads(
+    *, age_specialized: bool
+) -> None:
+    """`available` reads the offer through `listens`: E max(0, offer) = 0.5."""
+    value = _solve_departure(
+        solver=FactoredGridSearch(),
+        stay=Regime(
+            functions={
+                "utility": _outside_utility,
+                "listens": AgeSpecializedFunction(
+                    build=lambda _age: _offer_is_finite, signature=lambda _age: 0
+                )
+                if age_specialized
+                else _offer_is_finite,
+            },
+            shocks=("offers",),
+            composition_action=_departure(
+                available=_by_unannotated_offer if age_specialized else _by_offer
+            ),
+        ),
+        leave=Regime(functions={"utility": _offered_utility}, shocks=("offers",)),
+        shocks={"offers": _standard_normals("offer")},
+    )
+    aaae(value, [0.5], decimal=DECIMAL_PRECISION)
+
+
+def test_an_invalid_law_of_a_shock_only_the_destination_draws_is_reported() -> None:
+    """The offer's standard deviation is negative."""
+    with pytest.raises(ShockDeclarationError, match="invalid or unresolved"):
+        _solve_departure(
+            solver=FactoredGridSearch(),
+            stay=Regime(
+                functions={"utility": _outside_utility},
+                composition_action=_departure(observes=("offer",)),
+            ),
+            leave=Regime(functions={"utility": _offered_utility}, shocks=("offers",)),
+            shocks={
+                "offers": lcm_shocks.ShockGroup(
+                    shocks={"offer": lcm_shocks.Normal(mu=0.0)},
+                    nodes=lcm_shocks.Product(offer=lcm_shocks.GaussHermite(n=2)),
+                )
+            },
+            params={"offers": {"offer__sigma": -1.0}},
+        )
 
 
 def test_a_composition_action_into_another_stage_is_refused() -> None:

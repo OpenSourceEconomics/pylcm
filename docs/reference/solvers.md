@@ -405,8 +405,9 @@ applied at every row of the group. A group that the regime draws too is one draw
 both, as long as the decision sees it: the action `observes` it, or a function of the
 regime reads it. Refused by name: `MutualConsent` (a transfer),
 `PCOnWeight` with a Pareto-weight state, sampled outside options (`nodes`), `Phased`
-projections, a destination whose shock laws read its states or whose edges are gated,
-and destination grids that clip or raise on the projected state.
+projections, a destination whose shock laws read its states or whose edges are gated, a
+destination's shock group of which the decision sees only some shocks, and destination
+grids that clip or raise on the projected state.
 
 A regime using a construct the compiler does not support raises
 `lcm.exceptions.UnsupportedModelError`; it is never solved by another solver.

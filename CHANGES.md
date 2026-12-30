@@ -16,6 +16,8 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `GridSearch` returned a wrong value where a couple formed by `Consent` observes a
   shock that only its destination draws, and the single who forms the couple sees that
   shock too. The couple got a second, independent draw. It now sees the single's.
+- Such a model is refused when it is built if the shock's law can differ between the
+  regimes that draw it, for example because it reads a state that a divorce changes.
 
 ### `FactoredGridSearch` takes your own Koopmans aggregator
 

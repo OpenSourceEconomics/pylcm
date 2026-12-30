@@ -556,6 +556,14 @@ class LazyGroupProgram:
             states=frozendict(grids),
         )
         if compiled.composition is not None:
+            for destination in compiled.composition.destinations:
+                invalid |= self._law_invalid(
+                    ctx=destination,
+                    period=period,
+                    age=age,
+                    flat_params=flat_params,
+                    states=frozendict(),
+                )
             value = _composed_value(
                 built=compiled.composition,
                 period=period,

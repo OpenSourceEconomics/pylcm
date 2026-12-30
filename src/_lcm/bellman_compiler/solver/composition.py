@@ -70,6 +70,7 @@ from _lcm.bellman_compiler.solver.admission import (
 from _lcm.composition_actions import composition_action_functions
 from _lcm.current_iid import CurrentIIDPlan
 from _lcm.params.edges import POINTS
+from _lcm.regime_building.age_normalization import PeriodizedEconFunction
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import TimeAxis, stage_position
 from _lcm.typing import ArgumentTree, ParamsLeaf, QualifiedName, ReadOnlyHostArray
@@ -378,13 +379,19 @@ def _shocks_read(*, build: SolverBuildContext, period: int) -> tuple[ShockName, 
         declaration=build.user_regimes[build.regime_name].composition_action,
         phase="solve",
     )
+    functions = {
+        name: function.resolve(period)
+        if isinstance(function, PeriodizedEconFunction)
+        else function
+        for name, function in build.functions.items()
+    }
     pending = [build.Q_and_F_functions[period], *(declared[path] for path in declared)]
     read: set[str] = set()
     while pending:
         arguments = inspect.signature(pending.pop()).parameters
         new = tuple(name for name in arguments if name not in read)
         read.update(new)
-        pending += [build.functions[name] for name in new if name in build.functions]
+        pending += [functions[name] for name in new if name in functions]
     return in_message_order(plan.physical_names & read)
 
 
@@ -714,15 +721,18 @@ class Answer:
         for group in self.own:
             if group.group in self.hidden:
                 axis = groups.index(group)
+                by_row = jnp.moveaxis(defined, axis, 0)
+                weights = group.weights(period=period, params=params).reshape(
+                    (-1,) + (1,) * (by_row.ndim - 1)
+                )
                 values = expectation(
                     values=jnp.moveaxis(values, axis, 0),
-                    defined=(by_row := jnp.moveaxis(defined, axis, 0)),
-                    weights=group.weights(period=period, params=params).reshape(
-                        (-1,) + (1,) * (by_row.ndim - 1)
-                    ),
+                    defined=by_row,
+                    weights=weights,
                     axis=0,
                 )
-                defined = jnp.all(by_row, axis=0)
+                # a row of zero weight never occurs
+                defined = jnp.all(by_row | (weights == 0), axis=0)
                 groups.remove(group)
         return ByRow(tables=(values, defined), groups=tuple(groups))
 
@@ -962,6 +972,8 @@ class Built:
     answer: Answer
     root: _Sub
     targets: tuple[RegimeName, ...]
+    destinations: tuple[ModelContext, ...]
+    """The context of every destination's problem, whose shock laws it relies on."""
 
 
 def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
@@ -986,6 +998,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
 
     period = periods[0]
     reads = set(targets)
+    destination_contexts: list[ModelContext] = []
 
     def context(regime: RegimeName) -> ModelContext:
         build_ = contexts[regime]
@@ -1032,15 +1045,14 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
                 for state, fn in projection.items()
             }
         )
-        return (
-            _substituted(
-                ctx=context(regime),
-                projection=functions,
-                source_grids=source_grids,
-                source_names=tuple(SOURCE + s for s in root_ctx.state_names),
-            ),
-            functions,
+        ctx = _substituted(
+            ctx=context(regime),
+            projection=functions,
+            source_grids=source_grids,
+            source_names=tuple(SOURCE + s for s in root_ctx.state_names),
         )
+        destination_contexts.append(ctx)
+        return ctx, functions
 
     def seen_by(regime: RegimeName) -> tuple[ShockName, ...]:
         """Return the shocks a regime's decision on the composition sees."""
@@ -1086,6 +1098,16 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
     ) -> tuple[tuple[ShockRows, ...], frozenset[ShockGroupName]]:
         """Return a destination's groups, if one is observed, and those that are not."""
         groups = _shock_rows(ctx)
+        for g in groups:
+            names = g.realise.plan.physical_names
+            seen = names & set(observes)
+            if seen and seen != names:
+                # the rows are the group's joint rows: reading one shows every shock
+                msg = (
+                    f"a composition action into {ctx.regime} that sees only "
+                    f"{sorted(seen)} of the shock group {g.group!r}"
+                )
+                raise NotRepresentable(msg)
         hidden = frozenset(
             g.group
             for g in groups
@@ -1266,6 +1288,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             for name in contexts[root_ctx.regime].regime_names_by_id
             if name in reads
         ),
+        destinations=tuple(destination_contexts),
     )
 
 
