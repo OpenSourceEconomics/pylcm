@@ -1,8 +1,9 @@
-"""A NaN value names the exact envelope's run capacity where that envelope solves.
+"""A NaN value names the segment envelope's run capacity where that envelope solves.
 
-`ExactEnvelope` NaN-poisons a row whose candidate chain stacks more runs over one
-resource cell than `max_runs` holds, so the NaN error of a regime it solves names
-that capacity and how to raise it. Regimes solved any other way do not.
+`SegmentEnvelope` and `ExactEnvelope` NaN-poison a row whose candidate chain stacks
+more runs over one resource cell than `max_runs` holds, so the NaN error of a regime
+they solve names the class, that capacity and how to raise it. Regimes solved any
+other way do not.
 """
 
 import dataclasses
@@ -11,7 +12,7 @@ import pytest
 
 from lcm import AgeGrid, Model
 from lcm.exceptions import InvalidValueFunctionError
-from lcm.solvers import ExactEnvelope, RFCEnvelope
+from lcm.solvers import ExactEnvelope, RFCEnvelope, SegmentEnvelope
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 from tests.test_models.deterministic import retirement_only
 from tests.test_models.deterministic.dcegm_variants import (
@@ -24,7 +25,7 @@ from tests.test_models.deterministic.dcegm_variants import (
 _N_PERIODS = 3
 
 
-def _dcegm_model(*, envelope: ExactEnvelope | RFCEnvelope) -> Model:
+def _dcegm_model(*, envelope: SegmentEnvelope | ExactEnvelope | RFCEnvelope) -> Model:
     """Build the DC-EGM retirement model under one upper-envelope backend."""
     ages = AgeGrid(start=40, inclusive_stop=40 + (_N_PERIODS - 1) * 10, step="10Y")
     retirement = dataclasses.replace(
@@ -49,13 +50,27 @@ def _nan_error_text(*, model: Model) -> str:
     return "\n".join((str(error.value), *getattr(error.value, "__notes__", ())))
 
 
-@pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_exact_envelope_nan_error_names_its_run_capacity() -> None:
-    """The error names `max_runs=7` and the remedy of raising it."""
-    text = _nan_error_text(model=_dcegm_model(envelope=ExactEnvelope(max_runs=7)))
+@pytest.mark.parametrize(
+    "envelope",
+    [
+        SegmentEnvelope(max_runs=7),
+        pytest.param(
+            ExactEnvelope(max_runs=7),
+            marks=pytest.mark.requires_exact_affine_kernel(
+                reason=EXACT_KERNEL_SKIP_REASON
+            ),
+        ),
+    ],
+)
+def test_nan_error_names_the_envelope_and_its_run_capacity(
+    envelope: SegmentEnvelope | ExactEnvelope,
+) -> None:
+    """The error names the selected class, `max_runs=7` and the remedy."""
+    text = _nan_error_text(model=_dcegm_model(envelope=envelope))
 
-    assert "max_runs=7" in text
-    assert "ExactEnvelope(max_runs=...)" in text
+    name = type(envelope).__name__
+    assert f"`{name}(max_runs=7)`" in text
+    assert f"raise `{name}(max_runs=...)`" in text
 
 
 def test_other_envelope_nan_error_omits_the_run_capacity() -> None:

@@ -51,6 +51,7 @@ class _FiniteRowRead(NamedTuple):
     ordinary: OwnedRowRead
     left: OwnedRowRead
     left_finite: BoolND
+    right_missing: BoolND
     right_derivative: FloatND
     left_derivative: FloatND
     first: FloatND
@@ -697,6 +698,11 @@ def _read_finite_native_row(
     )
     ordinary, supported = read(query=coordinate)
     left, _ = read(query=coordinate, _left_endpoint=True)
+    if not side_is_row_side:
+        # The labels belong to the envelope inside one wealth node. They say nothing
+        # about the wealth nodes on either side.
+        ordinary = ordinary._replace(side_id=jnp.zeros_like(ordinary.side_id))
+        left = left._replace(side_id=jnp.zeros_like(left.side_id))
 
     read_side = functools.partial(
         _read_finite_owned_side,
@@ -708,7 +714,7 @@ def _read_finite_native_row(
         supported=supported,
         side_is_row_side=side_is_row_side,
     )
-    _, right_derivative = read_side(row=ordinary, left_endpoint=False)
+    right_finite, right_derivative = read_side(row=ordinary, left_endpoint=False)
     left_finite, left_derivative = read_side(row=left, left_endpoint=True)
     _, count = prepare_padded_grid(grid)
     first = jnp.min(jnp.where(supported, grid, jnp.inf))
@@ -717,6 +723,10 @@ def _read_finite_native_row(
         ordinary=ordinary,
         left=left,
         left_finite=left_finite,
+        # A liquid row can end inside the grid, before an infeasible wealth node.
+        right_missing=(
+            (not side_is_row_side) & jnp.isfinite(ordinary.value) & ~right_finite
+        ),
         right_derivative=right_derivative,
         left_derivative=left_derivative,
         first=first,
@@ -871,7 +881,12 @@ def _validate_finite_outer_rows(
             supported=right_supported,
             owner_id=row.owner_id,
             side_id=row.side_id,
-            dead=~right_supported | (queries >= raw.last) | (row.side_id == -1),
+            dead=(
+                ~right_supported
+                | (queries >= raw.last)
+                | (row.side_id == -1)
+                | raw.right_missing
+            ),
         ),
         left=_FiniteOrdinaryRead(
             value=jnp.where(left_supported, left.value, -jnp.inf),

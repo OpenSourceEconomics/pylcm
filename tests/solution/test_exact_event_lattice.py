@@ -19,7 +19,7 @@ from jax.typing import DTypeLike
 from _lcm.egm.upper_envelope._exact_affine.ffi import (
     certified_affine_compare,
 )
-from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from _lcm.egm.upper_envelope.segment_envelope import refine_segment_envelope
 from lcm.typing import Float1D
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, X64_ENABLED
 
@@ -92,8 +92,13 @@ def test_switch_lands_on_the_first_state_the_incoming_branch_owns(
     )
 
     refined_grid, refined_policy, _value, n_kept = jax.jit(
-        lambda g, p, v: refine_envelope_exact(
-            endog_grid=g, policy=p, value=v, n_refined=8, max_runs=4
+        lambda g, p, v: refine_segment_envelope(
+            arithmetic="certified",
+            endog_grid=g,
+            policy=p,
+            value=v,
+            n_refined=8,
+            max_runs=4,
         )
     )(grid, policy, value)
     n = int(n_kept)

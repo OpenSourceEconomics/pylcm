@@ -136,10 +136,11 @@ Two runtime checkers have separate jobs:
   a public function hands a value inward) and annotate internal code with the one
   type it actually receives.
 - **Pydantic** owns the constructors of plain-data configuration records: the envelope
-  configurations (`ExactEnvelope`, `FUESEnvelope`, `RFCEnvelope`), `AdaptiveOuterMesh`,
-  `UniformObservedFixedCost`, `WidthSearchPolicy` and `ExecutionConfig`. They are
-  Pydantic dataclasses in strict mode, defined in place, so their names, modules,
-  fields and fingerprints are those of ordinary frozen dataclasses. `DCEGM` keeps its
+  configurations (`SegmentEnvelope`, `ExactEnvelope`, `FUESEnvelope`, `RFCEnvelope`),
+  `AdaptiveOuterMesh`, `UniformObservedFixedCost`, `WidthSearchPolicy` and
+  `ExecutionConfig`. They are Pydantic dataclasses in strict mode, defined in place, so
+  their names, modules, fields and fingerprints are those of ordinary frozen
+  dataclasses. `DCEGM` keeps its
   own constructor and validates its two scalar settings through module-level
   `TypeAdapter`s, because role binding subclasses it dynamically.
 

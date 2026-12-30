@@ -34,10 +34,11 @@ continuous margin `NEGM` and `NNBEGM` search over. The solvers themselves carry
 numerical configuration only, so one of these regimes is required to use them;
 plain `Regime` stays the form for `GridSearch`.
 
-`DCEGM` defaults to `ExactEnvelope`, whose certified finite-candidate ownership
-requires pylcm's installed exact-affine payload. Selecting it without a compatible
+`DCEGM` defaults to `SegmentEnvelope`, which compares candidates in the working
+precision and needs no native payload. `ExactEnvelope` compares them exactly and
+requires pylcm's installed exact-affine payload; selecting it without a compatible
 payload for the active JAX backend fails during `Model(...)`. `NBEGM` defaults to
-`envelope_arithmetic="ordinary"`, which needs no native payload; selecting
+`envelope_arithmetic="ordinary"`, which needs no native payload either; selecting
 `envelope_arithmetic="certified"` requires the same installed capability and fails
 before returning a certified result when it is unavailable. Neither solver silently
 falls back. Solvers specialized to one paper's accounting remain published alongside
@@ -139,6 +140,7 @@ from _lcm.solution.dcegm import (
     FUESEnvelope,
     LTMEnvelope,
     RFCEnvelope,
+    SegmentEnvelope,
 )
 from _lcm.solution.egm import EGM
 from _lcm.solution.grid_search import ACTION_PRODUCT_AXIS, GridSearch
@@ -293,6 +295,7 @@ __all__ = [
     "ReplayRouteRequirements",
     "ReplayRouteSnapshot",
     "ResultRetention",
+    "SegmentEnvelope",
     "SimulationBuildContext",
     "SolutionKernels",
     "SolutionMetadata",

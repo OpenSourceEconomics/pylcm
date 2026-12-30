@@ -13,33 +13,56 @@ from lcm.solvers import DCEGM, LTMEnvelope
 solver = DCEGM(savings_grid=..., envelope=LTMEnvelope())
 ```
 
-| Configuration   | Contract                                                                               | Main controls                     |
-| --------------- | -------------------------------------------------------------------------------------- | --------------------------------- |
-| `ExactEnvelope` | Certified finite-candidate ownership using pylcm's packaged native exact-affine kernel | `max_runs`                        |
-| `FUESEnvelope`  | Fast upper-envelope scan approximation                                                 | `jump_thresh`, `n_points_to_scan` |
-| `RFCEnvelope`   | Roof-cutting approximation                                                             | `jump_thresh`, `search_radius`    |
-| `LTMEnvelope`   | Query-side line/segment evaluation                                                     | none                              |
+| Configuration               | Contract                                                                                        | Main controls                     |
+| --------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------- |
+| `SegmentEnvelope` (default) | Maximum of the lines between candidates, compared in the working precision                      | `max_runs`                        |
+| `ExactEnvelope`             | The same construction with exact comparisons, using pylcm's packaged native exact-affine kernel | `max_runs`                        |
+| `FUESEnvelope`              | Fast upper-envelope scan approximation                                                          | `jump_thresh`, `n_points_to_scan` |
+| `RFCEnvelope`               | Roof-cutting approximation                                                                      | `jump_thresh`, `search_radius`    |
+| `LTMEnvelope`               | Query-side line/segment evaluation                                                              | none                              |
 
-These four typed objects are the supported strategies. `EnvelopeConfig` is their union;
+These five typed objects are the supported strategies. `EnvelopeConfig` is their union;
 string selectors are invalid.
 
 pylcm no longer ships an MSS (HARK-style multi-segment scan) envelope: a timing study
-found it dominated by `ExactEnvelope`. An interface for envelopes maintained outside
-pylcm, which would let benchmark suites keep MSS, is planned in
-[issue #632](https://github.com/OpenSourceEconomics/pylcm/issues/632).
+found it dominated by the envelope that `ExactEnvelope` builds.
+
+(api-segment-envelope)=
+
+## Segment envelope, the default
+
+`SegmentEnvelope` joins neighbouring candidates by straight lines and takes the highest
+line at every resource level. It also finds a choice that is best only between two
+candidates. Where one choice takes over from another, the row holds both policies.
+
+The lines are compared by their values in the working precision (32 or 64 bit). If two
+lines are equal up to rounding, either can be taken. The value at that point then
+changes by rounding only, but the policy can be the other candidate's. The policy sets
+the slope used to interpolate values between grid points, so these can change within the
+interpolation error of the grid. At an exact tie at the left end of a cell, the line
+that is higher at the right end is taken, and the first candidate if that is a tie too.
+
+A row becomes NaN, and the solve reports it, if a line has no finite value or if more
+than `max_runs` runs of candidates cover one cell. `SegmentEnvelope` needs no compiled
+kernel.
+
+`ExactEnvelope` builds the same envelope but compares the lines exactly. Select it if
+you need the exact owner of a tie, or if candidate values are near the limits of the
+number format: `SegmentEnvelope` gives a NaN row if the difference between two candidate
+values overflows, and can lose numbers below the smallest normal number (about 1e-38 in
+32 bit). `ExactEnvelope` is slower on the CPU.
 
 (api-exact-envelope-availability)=
 
 ## Exact envelope availability
 
 The certified exact-affine read is **not differentiable**: it is a native call with no
-derivative rule, so `jax.jvp` and `jax.grad` through it raise. This reaches ordinary
-models, because `ExactEnvelope` is the DCEGM default; NBEGM reaches it only with
-`envelope_arithmetic="certified"`.
+derivative rule, so `jax.jvp` and `jax.grad` through it raise. Models reach it only with
+`ExactEnvelope` or with `NBEGM(envelope_arithmetic="certified")`.
 
-`ExactEnvelope` is the default. Its ownership decision relies on the exact-affine native
-payload installed as part of pylcm. pylcm neither downloads nor discovers an unrelated
-shared library at runtime.
+The ownership decision of `ExactEnvelope` relies on the exact-affine native payload
+installed as part of pylcm. pylcm neither downloads nor discovers an unrelated shared
+library at runtime.
 
 A binary wheel contains the payload built for that wheel's platform and toolchain. A
 source or editable install runs pylcm's build hook locally: it builds the CPU library
@@ -48,13 +71,15 @@ available. A CPU payload does not provide a CUDA capability, and a payload built
 different platform, ABI, toolchain, or JAX backend is not interchangeable.
 
 If the selected backend has no compatible loadable payload, model construction raises
-rather than falling back to ordinary floating-point comparisons. Reinstall pylcm in the
-target environment after supplying the required compiler; source-install details and the
-explicit no-kernel installation option are in
+rather than falling back to `SegmentEnvelope`. Reinstall pylcm in the target environment
+after supplying the required compiler; source-install details and the explicit no-kernel
+installation option are in
 [Installation](../getting_started/installation.md#the-compiled-kernel-and-installing-without-a-c-compiler).
 
-`max_runs` bounds supported envelope topology. The execution plan sizes the exact
-envelope's independent node-cell loop through `ENVELOPE_CELL_AXIS` (`"envelope_cell"`,
+## Execution of `SegmentEnvelope` and `ExactEnvelope`
+
+`max_runs` bounds supported envelope topology. The execution plan sizes the independent
+node-cell loop of both envelopes through `ENVELOPE_CELL_AXIS` (`"envelope_cell"`,
 exported by `lcm.solvers`). For example,
 `Model(..., execution_config=ExecutionConfig(axis_widths={"envelope_cell": 3}))`
 resolves three adjacent-candidate cells together. These are cells of the endogenous

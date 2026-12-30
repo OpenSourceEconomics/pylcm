@@ -8,7 +8,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from _lcm.egm.upper_envelope.segment_envelope import refine_segment_envelope
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
@@ -34,7 +34,11 @@ def test_native_binding_flags_preserve_every_owned_channel(
         policy = policy.at[1].set(jnp.nan)
         assert bool(jnp.isnan(policy[1]))
     refine = partial(
-        refine_envelope_exact, n_refined=capacity, max_runs=2, cell_width=1
+        refine_segment_envelope,
+        arithmetic="certified",
+        n_refined=capacity,
+        max_runs=2,
+        cell_width=1,
     )
     combined_reader = partial(refine, _binding_source_count=2)
     if compiled:

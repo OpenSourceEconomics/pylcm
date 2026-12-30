@@ -165,8 +165,26 @@ def _fail_if_exact_affine_kernel_unavailable(
 
 @translate_validation_errors(RegimeInitializationError)
 @pydantic_dataclass(frozen=True, kw_only=True, config=STRICT_CONFIG)
+class SegmentEnvelope:
+    """Segment-envelope backend configuration, the default.
+
+    The envelope is the maximum of the straight lines between neighbouring
+    candidates, including a line that is highest only between two candidates.
+    Lines are compared by their values in the working precision, so where two of
+    them are equal up to rounding, the policy can be either one's. The backend
+    needs no compiled library.
+    """
+
+    # A non-concave candidate chain folds into at least two resource-increasing
+    # runs, so a smaller fold capacity could never publish one.
+    max_runs: Annotated[int, EXACT_INT, Ge(2)] = 24
+    """Maximum resource-increasing runs folded into one node cell."""
+
+
+@translate_validation_errors(RegimeInitializationError)
+@pydantic_dataclass(frozen=True, kw_only=True, config=STRICT_CONFIG)
 class ExactEnvelope:
-    """Certified segment-envelope backend configuration.
+    """`SegmentEnvelope` with exact comparisons of the lines.
 
     The native exact-affine library must be available when a regime selects this
     backend. The backend is exact for the finite candidate set supplied to it;
@@ -210,7 +228,9 @@ class LTMEnvelope:
     """Local-upper-bound brute-force envelope configuration."""
 
 
-type EnvelopeConfig = ExactEnvelope | FUESEnvelope | RFCEnvelope | LTMEnvelope
+type EnvelopeConfig = (
+    SegmentEnvelope | ExactEnvelope | FUESEnvelope | RFCEnvelope | LTMEnvelope
+)
 
 # A refined factor at or below 1.0 leaves no room for the constrained points and
 # overflows the scatter; a non-finite one corrupts it.
@@ -273,7 +293,11 @@ class DCEGM(OneMarginSolver):
             ),
             reduced_axes=("stochastic_node",),
             tiled_axes=("cell", "savings_point", "euler_point")
-            + (("envelope_cell",) if isinstance(self.envelope, ExactEnvelope) else ()),
+            + (
+                ("envelope_cell",)
+                if isinstance(self.envelope, SegmentEnvelope | ExactEnvelope)
+                else ()
+            ),
             host_axes=(),
             host_driven_programs=(),
             supports_ev1_taste_shocks=True,
@@ -307,22 +331,24 @@ class DCEGM(OneMarginSolver):
     across periods.
     """
 
-    envelope: EnvelopeConfig = field(default_factory=ExactEnvelope)
+    envelope: EnvelopeConfig = field(default_factory=SegmentEnvelope)
     """Typed upper-envelope backend configuration.
 
     Backend-specific controls live on the selected frozen configuration object,
     so controls for an inactive algorithm cannot be supplied accidentally:
 
-    - `ExactEnvelope`: certified ownership of the represented candidates. It
-      requires pylcm's native exact-affine library and fails during `Model(...)`
-      when that library is unavailable.
+    - `SegmentEnvelope`, the default: the maximum of the lines between
+      neighbouring candidates, compared in the working precision.
+    - `ExactEnvelope`: the same construction with exact comparisons. It requires
+      pylcm's native exact-affine library and fails during `Model(...)` when that
+      library is unavailable.
     - `FUESEnvelope`: Fast Upper-Envelope Scan.
     - `RFCEnvelope`: Rooftop-Cut algorithm.
     - `LTMEnvelope`: quadratic local-upper-bound baseline.
 
-    `ExactEnvelope` certifies the envelope of the candidates actually supplied;
-    it does not turn the sampled credit-constrained branch into a continuous
-    exact representation.
+    `ExactEnvelope` is exact for the candidates actually supplied; it does not
+    turn the sampled credit-constrained branch into a continuous exact
+    representation.
     """
 
     refined_grid_factor: float = 2.0
@@ -333,9 +359,9 @@ class DCEGM(OneMarginSolver):
     is a property of the candidate cloud rather than of the grid, so this is
     headroom, not a bound: a row needing more slots than it has reports overflow
     and is NaN-poisoned rather than silently truncated. The default is sized for
-    the `"exact"` upper envelope, which emits every ownership change — including
+    `SegmentEnvelope` and `ExactEnvelope`, which emit every ownership change — including
     the interior-only and node-aligned ones the fast scans miss — and therefore
-    kinks more often than they do.
+    kink more often than they do.
     """
 
     n_constrained_points: int = 20
@@ -482,7 +508,9 @@ class DCEGM(OneMarginSolver):
                     ConstraintSite(
                         stage=(
                             "state_node"
-                            if isinstance(self.envelope, ExactEnvelope)
+                            if isinstance(
+                                self.envelope, SegmentEnvelope | ExactEnvelope
+                            )
                             else "discrete_combo"
                         ),
                         function_pool=context.functions,
@@ -492,7 +520,9 @@ class DCEGM(OneMarginSolver):
                             )
                             | (
                                 {bound.continuous_state}
-                                if isinstance(self.envelope, ExactEnvelope)
+                                if isinstance(
+                                    self.envelope, SegmentEnvelope | ExactEnvelope
+                                )
                                 else set()
                             )
                         ),
@@ -835,7 +865,7 @@ class _BoundDCEGM(DCEGM):
 # Planner name of the child stochastic-node mesh the DC-EGM continuation folds.
 STOCHASTIC_NODE_AXIS = "stochastic_node"
 
-# Planner name of the exact envelope's resource-node cells.
+# Planner name of the segment envelope's resource-node cells.
 ENVELOPE_CELL_AXIS = "envelope_cell"
 
 # Planner name of the output state cells the per-combo solve is tiled over.

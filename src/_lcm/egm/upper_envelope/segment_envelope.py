@@ -1,8 +1,8 @@
-"""Exact upper envelope of an EGM candidate segment set.
+"""Upper envelope of an EGM candidate segment set.
 
 The candidates form a chain of affine value links that folds back on itself in
 non-concave regions, so several links cover the same resources and the envelope
-is their pointwise maximum. Computing it exactly requires more than comparing
+is their pointwise maximum. Computing it requires more than comparing
 candidates at their own abscissae: a branch can own an interior subinterval while
 winning at no candidate node, and it is then dropped entirely — value and policy
 both wrong on a positive-width interval.
@@ -16,7 +16,7 @@ The construction here is therefore driven by *cells*, not by nodes:
    full line there, and the envelope is the maximum of at most `max_runs` lines —
    which makes it convex, with its owners in order of increasing slope;
 3. `cell_hull.hull_owners` returns that cell's owner sequence and breakpoints,
-   with every live line certified against the owners. A branch owning only an
+   compared exactly or in the working precision. A branch owning only an
    interior subinterval is one of those pieces;
 4. each piece is an open interval on which one link owns the envelope.
 
@@ -36,12 +36,15 @@ different owners.
 
 Equal published values buy nothing. A row carries a policy and a marginal as
 well as a value, so which link owns the interval beside a boundary still matters
-even where two of them round to the same value there. Ownership is therefore
-settled by certified comparison throughout, never by a rounded reading. Where a
-sign cannot be certified, where a live link escapes certification against the
-owners, or where more runs cover one cell than the static capacity holds, the
-row is NaN-poisoned and reported as an overflow so the solve loop's diagnostics
-name the offending cell instead of publishing a guess.
+even where two of them round to the same value there. With `"certified"`
+arithmetic ownership is settled by exact comparison throughout. With `"ordinary"`
+arithmetic it is settled by the rounded readings at the two cell edges, so lines
+closer than rounding can swap owners; the published value moves by rounding only.
+
+Where a live line cannot be read (a non-finite operand or result), or where more
+runs cover one cell than the static capacity holds, the row is NaN-poisoned and
+reported as an overflow so the solve loop's diagnostics name the offending cell
+instead of publishing a guess.
 """
 
 import functools
@@ -51,8 +54,10 @@ from typing import NamedTuple, cast, overload
 import jax
 import jax.numpy as jnp
 
+from _lcm.egm.comparison_arithmetic import ComparisonArithmetic
 from _lcm.egm.upper_envelope._exact_affine import exact_affine_read
-from _lcm.egm.upper_envelope.cell_hull import hull_owners
+from _lcm.egm.upper_envelope._exact_affine.ffi import UNRESOLVED_STATUS
+from _lcm.egm.upper_envelope.cell_hull import hull_owners, line_values
 from _lcm.egm.upper_envelope.topology import monotone_run_ids
 from lcm.typing import (
     BoolND,
@@ -122,7 +127,7 @@ class _OwnedNegmBindingEnvelope(NamedTuple):
 
 
 @overload
-def refine_envelope_exact(
+def refine_segment_envelope(
     *,
     endog_grid: Float1D,
     policy: Float1D,
@@ -134,11 +139,12 @@ def refine_envelope_exact(
     segment_id: Float1D | None = None,
     max_runs: int = DEFAULT_MAX_RUNS,
     cell_width: int = 1,
+    arithmetic: ComparisonArithmetic,
 ) -> _OwnedNegmBindingEnvelope: ...
 
 
 @overload
-def refine_envelope_exact(
+def refine_segment_envelope(
     *,
     endog_grid: Float1D,
     policy: Float1D,
@@ -149,12 +155,13 @@ def refine_envelope_exact(
     segment_id: Float1D | None = None,
     max_runs: int = DEFAULT_MAX_RUNS,
     cell_width: int = 1,
+    arithmetic: ComparisonArithmetic,
     savings: None = None,
 ) -> _NegmBindingEnvelope: ...
 
 
 @overload
-def refine_envelope_exact(
+def refine_segment_envelope(
     *,
     endog_grid: Float1D,
     policy: Float1D,
@@ -163,12 +170,13 @@ def refine_envelope_exact(
     segment_id: Float1D | None = None,
     max_runs: int = DEFAULT_MAX_RUNS,
     cell_width: int = 1,
+    arithmetic: ComparisonArithmetic,
     savings: None = None,
 ) -> tuple[Float1D, Float1D, Float1D, ScalarInt]: ...
 
 
 @overload
-def refine_envelope_exact(
+def refine_segment_envelope(
     *,
     endog_grid: Float1D,
     policy: Float1D,
@@ -177,11 +185,12 @@ def refine_envelope_exact(
     segment_id: Float1D | None = None,
     max_runs: int = DEFAULT_MAX_RUNS,
     cell_width: int = 1,
+    arithmetic: ComparisonArithmetic,
     savings: Float1D,
 ) -> OwnedEnvelope: ...
 
 
-def refine_envelope_exact(
+def refine_segment_envelope(
     *,
     endog_grid: Float1D,
     policy: Float1D,
@@ -190,6 +199,7 @@ def refine_envelope_exact(
     segment_id: Float1D | None = None,
     max_runs: int = DEFAULT_MAX_RUNS,
     cell_width: int = 1,
+    arithmetic: ComparisonArithmetic,
     savings: Float1D | None = None,
     _binding_source_count: int | None = None,
     _binding_queries: FloatND | None = None,
@@ -199,7 +209,7 @@ def refine_envelope_exact(
     | _NegmBindingEnvelope
     | _OwnedNegmBindingEnvelope
 ):
-    """Refine a candidate value correspondence to its exact upper envelope.
+    """Refine a candidate value correspondence to its upper envelope.
 
     Args:
         endog_grid: Candidate endogenous grid points (resources) in producer
@@ -214,6 +224,9 @@ def refine_envelope_exact(
         cell_width: How many node cells the execution plan resolves together.
             The default visits one cell at a time. Cells are independent, so
             this partitions the work without changing any published value.
+        arithmetic: `"certified"` resolves ownership, handover states and
+            published readings exactly in the native kernel, `"ordinary"` in the
+            working precision.
         savings: Original candidate savings. When present, publish their
             associated ownership and support with an `OwnedEnvelope`.
 
@@ -221,7 +234,7 @@ def refine_envelope_exact(
         Tuple of refined endogenous grid, refined policy, refined value (each of
         length `n_refined`, NaN-padded), and the number of envelope points
         `n_kept`. `n_kept > n_refined` signals overflow — either genuine capacity
-        overflow or a decision that could not be certified — and the arrays are
+        overflow or a line that could not be read — and the arrays are
         then not publishable.
 
     """
@@ -245,6 +258,7 @@ def refine_envelope_exact(
         max_runs=max_runs,
         n_refined=n_refined,
         cell_width=cell_width,
+        arithmetic=arithmetic,
     )
 
     emitted = _emit_envelope(
@@ -255,6 +269,7 @@ def refine_envelope_exact(
         n_refined=n_refined,
         savings=savings,
         run_id=run_id,
+        arithmetic=arithmetic,
     )
     out_grid, out_policy, out_value, n_kept = emitted[:4]
 
@@ -364,7 +379,7 @@ class _SubCells:
         self.n_live = n_live
         """How many sub-cells were owned, counted before any were dropped."""
         self.poisoned = poisoned
-        """Whether any ownership decision could not be certified."""
+        """Whether the owners of any cell could not be resolved."""
 
 
 def _classify_binding_queries(
@@ -564,6 +579,7 @@ def _sub_cells_per_node_cell(
     max_runs: int,
     n_refined: int,
     cell_width: int,
+    arithmetic: ComparisonArithmetic,
 ) -> _SubCells:
     """Resolve the envelope's owners across every node cell.
 
@@ -607,6 +623,7 @@ def _sub_cells_per_node_cell(
         endog_grid=endog_grid,
         value=value,
         max_runs=max_runs,
+        arithmetic=arithmetic,
     )
 
     init = (
@@ -691,6 +708,7 @@ def _split_cell(
     endog_grid: Float1D,
     value: Float1D,
     max_runs: int,
+    arithmetic: ComparisonArithmetic,
 ) -> _SplitCell:
     """Resolve one node cell into its owned sub-cells and their owning links."""
     live, low, high = _active_links_at_cell(
@@ -705,6 +723,7 @@ def _split_cell(
         endog_grid=endog_grid,
         value=value,
         max_runs=max_runs,
+        arithmetic=arithmetic,
     )
     sub_left = bounds[:-1]
     sub_right = bounds[1:]
@@ -770,6 +789,7 @@ def _emit_envelope(  # noqa: PLR0915 - channels share one emission and scatter t
     n_refined: int,
     savings: Float1D | None = None,
     run_id: Int1D,
+    arithmetic: ComparisonArithmetic,
 ) -> tuple[Float1D, Float1D, Float1D, ScalarInt] | OwnedEnvelope:
     """Turn owned sub-cells into a weakly ascending, NaN-padded envelope row.
 
@@ -801,6 +821,7 @@ def _emit_envelope(  # noqa: PLR0915 - channels share one emission and scatter t
         value=value,
         policy=policy,
         savings=savings,
+        arithmetic=arithmetic,
     )
     own_value, own_policy = own_channels[:2]
     previous = jnp.clip(jnp.arange(n_slots) - 1, 0, n_slots - 1)
@@ -815,6 +836,7 @@ def _emit_envelope(  # noqa: PLR0915 - channels share one emission and scatter t
         value=value,
         policy=policy,
         savings=savings,
+        arithmetic=arithmetic,
     )
     prior_value, prior_policy = prior_channels[:2]
 
@@ -852,6 +874,7 @@ def _emit_envelope(  # noqa: PLR0915 - channels share one emission and scatter t
         value=value,
         policy=policy,
         savings=savings,
+        arithmetic=arithmetic,
     )
     closing_read_value, closing_read_policy = closing_channels[:2]
     closing_policy = closing_read_policy[None]
@@ -968,14 +991,15 @@ def _line_read(
     x_query: FloatND,
     endog_grid: Float1D,
     ordinate: Float1D,
+    arithmetic: ComparisonArithmetic,
 ) -> tuple[FloatND, IntND]:
     """Read a link's affine value at `x_query`, with the status of that read.
 
-    The quotient is formed as an exact rational from the four stored endpoint
-    operands and rounded once. Publishing it through a floating interpolant
-    instead loses results the format holds: two nearly opposite normal ordinates
-    have a midpoint in the subnormal band, and the subtraction that forms it
-    cancels the magnitude away before the division can see it.
+    With `"certified"` arithmetic the quotient is formed as an exact rational from
+    the four stored endpoint operands and rounded once. The floating interpolant of
+    `"ordinary"` arithmetic loses results at the bottom of the range: two nearly
+    opposite normal ordinates have a midpoint in the subnormal band, and the
+    subtraction that forms it cancels the magnitude away.
 
     A link of zero width has no affine line, so it is not asked for one: it takes
     the value stored at its own node. That is the only reading available there,
@@ -991,7 +1015,13 @@ def _line_read(
     y0 = ordinate[low]
     y1 = ordinate[high]
 
-    published, status = exact_affine_read(x0=x0, x1=x1, v0=y0, v1=y1, x_query=x_query)
+    if arithmetic == "certified":
+        published, status = exact_affine_read(
+            x0=x0, x1=x1, v0=y0, v1=y1, x_query=x_query
+        )
+    else:
+        published, resolved = line_values(x0=x0, x1=x1, v0=y0, v1=y1, x_query=x_query)
+        status = jnp.where(resolved, 0, UNRESOLVED_STATUS).astype(jnp.int32)
     degenerate = ~(x1 > x0)
     return (
         jnp.where(degenerate, y0, published),
@@ -1008,24 +1038,40 @@ def _link_channels(
     value: Float1D,
     policy: Float1D,
     savings: Float1D | None = None,
+    arithmetic: ComparisonArithmetic,
 ) -> tuple[FloatND, FloatND] | tuple[FloatND, FloatND, FloatND]:
     """Read one link's value and policy, publishing both channels or neither.
 
     A row carrying a finite value beside a NaN policy would be read downstream as
     a real state with an unknown action, which is worse than no row at all. The
     two channels share their link geometry, so they can only disagree on whether
-    the exact result overflows — and where either does, both are withheld.
+    the result overflows — and where either does, both are withheld.
     """
     read_value, value_status = _line_read(
-        low=low, high=high, x_query=x_query, endog_grid=endog_grid, ordinate=value
+        low=low,
+        high=high,
+        x_query=x_query,
+        endog_grid=endog_grid,
+        ordinate=value,
+        arithmetic=arithmetic,
     )
     read_policy, policy_status = _line_read(
-        low=low, high=high, x_query=x_query, endog_grid=endog_grid, ordinate=policy
+        low=low,
+        high=high,
+        x_query=x_query,
+        endog_grid=endog_grid,
+        ordinate=policy,
+        arithmetic=arithmetic,
     )
     readable = (value_status == 0) & (policy_status == 0)
     if savings is not None:
         read_savings, savings_status = _line_read(
-            low=low, high=high, x_query=x_query, endog_grid=endog_grid, ordinate=savings
+            low=low,
+            high=high,
+            x_query=x_query,
+            endog_grid=endog_grid,
+            ordinate=savings,
+            arithmetic=arithmetic,
         )
         readable = readable & (savings_status == 0)
         return (

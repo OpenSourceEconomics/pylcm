@@ -14,7 +14,7 @@ from _lcm.egm.finite_negm_query import _evaluate, _read_finite_native_row
 from _lcm.egm.query_data import EGMQueryData, QueryNodeKind, select_query_data
 from _lcm.egm.upper_envelope.segment_envelope import (
     OwnedEnvelope,
-    refine_envelope_exact,
+    refine_segment_envelope,
 )
 from _lcm.typing import EconFunctionKwargs
 from lcm.typing import ContinuousAction, ContinuousState, FloatND, ScalarFloat
@@ -45,7 +45,8 @@ def _bank(
     capacity = query.model.authority.row_capacity
     empty = _emitted_row(capacity=capacity, empty=True)
     value = jnp.asarray(0.0) if keeper_value is None else keeper_value
-    live = refine_envelope_exact(
+    live = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray([1.0, 1.5]),
         policy=jnp.asarray([0.875, 1.25]),
         value=jnp.stack((value, value)),
@@ -397,7 +398,8 @@ def test_tied_corner_presence_survives_its_local_row_priority(
     query, pool = make_canonical_query()
     grid, value, marginal, data = _bank(query=query, keeper_row=True)
     capacity = query.model.authority.row_capacity
-    second = refine_envelope_exact(
+    second = refine_segment_envelope(
+        arithmetic="certified",
         endog_grid=jnp.asarray([1.0, 1.5]),
         policy=jnp.asarray([0.875, 1.25]),
         value=jnp.asarray([-0.25, 0.25]),
