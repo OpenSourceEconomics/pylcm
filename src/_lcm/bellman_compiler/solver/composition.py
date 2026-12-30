@@ -16,6 +16,9 @@ as the destination's own problem at the projected state (`composition_queries.py
 - `Consent` reads the formed couple's Participating answer (its own rule applied as a
   rule for staying, without leaving) and the counterparty's problem, both at their
   projections.
+- a shock group that an action observes and a destination draws is one draw for every
+  problem behind that decision: a problem that draws the group keeps its rows, the
+  rule is applied once per joint row, and the group's expectation comes last.
 
 The value the solve publishes is the current-shock expectation of the rule's answer.
 Simulation keeps pylcm's own composition queries, which read only those values.
@@ -23,9 +26,12 @@ Simulation keeps pylcm's own composition queries, which read only those values.
 
 import dataclasses
 import inspect
+import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 from dags import get_free_arguments
@@ -39,6 +45,7 @@ from _lcm.bellman_compiler.frontend.context import (
     ModelContext,
     NotRepresentable,
 )
+from _lcm.bellman_compiler.frontend.functions import Realiser
 from _lcm.bellman_compiler.ir.graph import (
     MEMBER,
     BellmanIR,
@@ -59,6 +66,7 @@ from _lcm.bellman_compiler.solver.admission import (
     PlanOptions,
     compile_group,
 )
+from _lcm.current_iid import CurrentIIDPlan
 from _lcm.params.edges import POINTS
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import TimeAxis, stage_position
@@ -77,10 +85,13 @@ from lcm.composition_actions import (
 from lcm.grids import IrregSpacedGrid
 from lcm.phased import Phased
 from lcm.regime import Regime
+from lcm.shocks import ShockGroupName, ShockName
 from lcm.typing import (
     BoolND,
     FloatND,
+    IntND,
     RegimeName,
+    ScalarInt,
     StateName,
     UserFunction,
     ValueND,
@@ -304,6 +315,66 @@ def _substituted(
     )
 
 
+# --------------------------------------------------------------- observed shocks
+
+
+@dataclass(frozen=True, eq=False, kw_only=True)
+class ShockRows:
+    """The rows of one shock group that a destination draws."""
+
+    group: ShockGroupName
+    realise: Realiser
+    """The group's realisation, from a plan of this group alone."""
+
+    @property
+    def n_rows(self) -> int:
+        return int(self.realise.plan.indices.shape[0])
+
+    def weights(self, *, period: Period, params: Params) -> FloatND:
+        """Return the weight of every row.
+
+        `_substituted` refuses a law that reads the destination's states, so the
+        weights are the same at every point.
+        """
+        return self.realise(values=frozendict(), period=period, params=params)[1]
+
+
+def _shock_rows(ctx: ModelContext) -> tuple[ShockRows, ...]:
+    """Return the shock groups a regime draws, in the order of its joint rows."""
+    plan = ctx.current_plan
+    if plan is None:
+        return ()
+    return tuple(
+        ShockRows(
+            group=binding[0],
+            realise=Realiser(
+                plan=CurrentIIDPlan(
+                    bindings=(binding,),
+                    indices=jnp.arange(binding[2].weights.size, dtype=jnp.int32)[
+                        :, None
+                    ],
+                ),
+                ctx=ctx,
+                vars=frozendict(),
+            ),
+        )
+        for binding in plan.bindings
+    )
+
+
+@dataclass(frozen=True, eq=False, kw_only=True)
+class ByRow[T: (FloatND, BoolND, tuple[FloatND, BoolND])]:
+    """Tables whose leading axes are the rows of observed shock groups."""
+
+    tables: T
+    groups: tuple[ShockRows, ...]
+
+    def at(self, row: frozendict[ShockGroupName, IntND]) -> T:
+        """Return the tables at one row of every group."""
+        index = tuple(row[g.group] for g in self.groups)
+        return jax.tree.map(lambda x: x[index], self.tables)
+
+
 # ------------------------------------------------------------------ sub-problems
 
 
@@ -383,7 +454,7 @@ class _Sub:
         period: Period,
         solve_grids: SolveGrids | None,
         params: Params,
-    ) -> tuple[FloatND | BoolND, tuple[VarName, ...]]:
+    ) -> FloatND | BoolND:
         """Return a function of the sub-problem's variables over its states (+ draw).
 
         The function may read the regime's DAG functions (a projected state among
@@ -396,14 +467,13 @@ class _Sub:
         composed = hooks.compose(
             vars=self.ir.vars, target=name, extra=frozendict({name: fn})
         )
-        scope = (*self.ir.states, *self.ir.outer)
         return evaluate(
             fn=composed,
-            scope=scope,
+            scope=(*self.ir.states, *(a for a in self.ir.outer if a in self.ir.keep)),
             grids=self.grids(solve_grids=solve_grids),
             period=period,
             params=params,
-        ), scope
+        )
 
 
 def compile_sub(
@@ -450,8 +520,9 @@ def compile_sub(
 class Answer:
     """A regime's problem at the source's nodes: Raw, Participating or Full.
 
-    Evaluates to each member's value over the source's states (then the current-shock
-    rows, for the root), and whether it is defined (a feasible action or a move).
+    Evaluates to each member's value over the rows of the observed shock groups it
+    depends on, the source's states and, for the root, the rows of its own current
+    shocks; and to whether it is defined (a feasible action or a move).
     """
 
     sub: _Sub
@@ -479,6 +550,12 @@ class Answer:
     counterparty: tuple[Answer, int] | None = None
     """Consent: the counterparty's Raw answer and its slot."""
 
+    own: tuple[ShockRows, ...] = ()
+    """A destination that draws an observed group: every group it draws, in order."""
+
+    hidden: frozenset[ShockGroupName] = frozenset()
+    """The groups among `own` that the decision does not observe."""
+
     def __call__(
         self,
         *,
@@ -486,52 +563,139 @@ class Answer:
         v_next: frozendict[RegimeName, FloatND],
         flat_params: FlatParamsView,
         solve_grids: SolveGrids | None,
-    ) -> tuple[FloatND, BoolND]:
-        """Return (values over (*states, [draw], member), defined over the rest)."""
-        stay = self.sub.run(
+    ) -> ByRow[tuple[FloatND, BoolND]]:
+        """Return the values over (*rows, *states, [draw], member) and their support."""
+        table = self.sub.run(
             period=period,
             v_next=v_next,
             flat_params=flat_params,
             solve_grids=solve_grids,
         )
         ir = self.sub.ir
-        actions = tuple(a for a in ir.actions if a in ir.keep)
-        lead = (*ir.states, *(a for a in ir.outer if a in ir.keep))
-        values, feasible = _arranged(table=stay, axes=(*lead, *actions))
-        if self.rule is None:
-            return values, feasible
-        evaluate = {
-            "period": period,
-            "v_next": v_next,
-            "flat_params": flat_params,
-            "solve_grids": solve_grids,
-        }
         params = Params(flat=flat_params)
-        active = (
-            jnp.ones(feasible.shape[: len(lead)], dtype=bool)
-            if self.available is None
-            else self._aux(
-                fn=self.available,
-                lead=lead,
-                period=period,
-                solve_grids=solve_grids,
-                params=params,
-            ).astype(bool)
+        actions = tuple(a for a in ir.actions if a in ir.keep)
+        kept = tuple(a for a in ir.outer if a in ir.keep)
+        stay = self._stay(
+            tables=_arranged(table=table, axes=(*ir.states, *kept, *actions)),
+            period=period,
+            params=params,
         )
-        adjustments = {
-            k: self._aux(
-                fn=fn, lead=lead, period=period, solve_grids=solve_grids, params=params
+        if self.rule is None:
+            return stay
+
+        def aux(fn: tuple[Bound, str]) -> ByRow[FloatND | BoolND]:
+            return self._aux(
+                fn=fn, period=period, solve_grids=solve_grids, params=params
             )
-            for k, fn in self.adjustments.items()
+
+        def answered(answer: Answer) -> ByRow[tuple[FloatND, BoolND]]:
+            return answer(
+                period=period,
+                v_next=v_next,
+                flat_params=flat_params,
+                solve_grids=solve_grids,
+            )
+
+        available = None if self.available is None else aux(self.available)
+        adjustments = {member: aux(fn) for member, fn in self.adjustments.items()}
+        outside = {
+            member: answered(answer)
+            for member, (answer, _) in self.destinations.items()
         }
-        if isinstance(self.rule, Consent):
-            return self._consent(
-                stay=(values, feasible), active=active, lead=lead, **evaluate
+        consent = (
+            None
+            if self.formed is None or self.counterparty is None
+            else (answered(self.formed[0]), answered(self.counterparty[0]))
+        )
+        # the root's own rows are an axis of its states' product, not a row of `groups`
+        n_lead = len(ir.states) + (0 if self.own else len(kept))
+
+        def decided(
+            row: frozendict[ShockGroupName, IntND],
+        ) -> tuple[FloatND, BoolND]:
+            values, feasible = stay.at(row)
+            active = (
+                jnp.ones(feasible.shape[:n_lead], dtype=bool)
+                if available is None
+                else available.at(row).astype(bool)
             )
+            if isinstance(self.rule, Consent):
+                if consent is None:
+                    msg = "a consent rule needs the formed couple and the counterparty"
+                    raise TypeError(msg)
+                return self._consent(
+                    stay=(values, feasible),
+                    active=active,
+                    couple=consent[0].at(row),
+                    single=consent[1].at(row)[0],
+                )
+            return self._pareto(
+                stay=(values, feasible),
+                active=active,
+                actions=actions,
+                outside=frozendict({m: t.at(row) for m, t in outside.items()}),
+                adjustments=frozendict({m: t.at(row) for m, t in adjustments.items()}),
+            )
+
+        return _by_row(
+            fn=decided,
+            groups=_union(
+                stay.groups,
+                () if available is None else available.groups,
+                *(t.groups for t in adjustments.values()),
+                *(t.groups for t in outside.values()),
+                *(() if consent is None else (t.groups for t in consent)),
+            ),
+        )
+
+    def _stay(
+        self, *, tables: tuple[FloatND, BoolND], period: Period, params: Params
+    ) -> ByRow[tuple[FloatND, BoolND]]:
+        """Return the regime's own problem by the rows of the observed groups it draws.
+
+        The groups it draws besides are integrated out: the decision on the composition
+        does not see them.
+        """
+        if not self.own:
+            return ByRow(tables=tables, groups=())
+        values, defined = (self._rows_first(x) for x in tables)
+        groups = list(self.own)
+        for group in self.own:
+            if group.group in self.hidden:
+                axis = groups.index(group)
+                values = expectation(
+                    values=jnp.moveaxis(values, axis, 0),
+                    defined=(by_row := jnp.moveaxis(defined, axis, 0)),
+                    weights=group.weights(period=period, params=params).reshape(
+                        (-1,) + (1,) * (by_row.ndim - 1)
+                    ),
+                    axis=0,
+                )
+                defined = jnp.all(by_row, axis=0)
+                groups.remove(group)
+        return ByRow(tables=(values, defined), groups=tuple(groups))
+
+    def _rows_first[T: (FloatND, BoolND)](self, x: T) -> T:
+        """Move the joint rows of the regime's own draw to a leading axis per group."""
+        rows = jnp.moveaxis(x, len(self.sub.ir.states), 0)
+        return rows.reshape((*(g.n_rows for g in self.own), *rows.shape[1:]))
+
+    def _pareto(
+        self,
+        *,
+        stay: tuple[FloatND, BoolND],
+        active: BoolND,
+        actions: tuple[VarName, ...],
+        outside: frozendict[str, tuple[FloatND, BoolND]],
+        adjustments: frozendict[str, FloatND],
+    ) -> tuple[FloatND, BoolND]:
+        """The members stay together only where each prefers it, else each leaves."""
+        values, feasible = stay
+        lead = tuple(f"lead{i}" for i in range(active.ndim))
         payoffs, supported, undefined = [], [], []
         for member in self.members:
-            answer, slot = self.destinations[member]
-            raw, defined = answer(**evaluate)
+            raw, defined = outside[member]
+            slot = self.destinations[member][1]
             raw = _broadcast_lead(x=raw[..., slot], n=len(lead))
             defined = _broadcast_lead(x=defined, n=len(lead))
             if member in adjustments:
@@ -542,8 +706,9 @@ class Answer:
         payoff = jnp.stack(payoffs, axis=-1)
         undefined_ = jnp.stack(undefined, axis=-1)
         eligible = active & jnp.all(jnp.stack(supported, axis=-1), axis=-1)
-        tie = self.rule.tie
-        if isinstance(self.rule, PCOnActions):
+        rule = cast("PCOnActions | PCOnWeight", self.rule)
+        tie = rule.tie
+        if isinstance(rule, PCOnActions):
             n = len(actions)
             expand = (slice(None),) * len(lead) + (None,) * n
             above = (
@@ -587,22 +752,26 @@ class Answer:
         self,
         *,
         fn: tuple[Bound, str],
-        lead: tuple[VarName, ...],
         period: Period,
         solve_grids: SolveGrids | None,
         params: Params,
-    ) -> FloatND | BoolND:
-        value, scope = self.sub.evaluate(
+    ) -> ByRow[FloatND | BoolND]:
+        """Return a function of the declaration over the observed rows and the nodes."""
+        value = self.sub.evaluate(
             fn=fn[0],
             name=fn[1],
             period=period,
             solve_grids=solve_grids,
             params=params,
         )
-        grids = self.sub.grids(solve_grids=solve_grids)
-        return jnp.broadcast_to(
-            tb.expand(x=value, axes=scope, target=lead),
-            tuple(np.shape(grids[a])[0] for a in lead),
+        if not self.own:
+            return ByRow(tables=value, groups=())
+        # the function reads no hidden group: pylcm makes the formation observe what
+        # the couple's rule reads, so any of the group's rows serves
+        first = tuple(0 if g.group in self.hidden else slice(None) for g in self.own)
+        return ByRow(
+            tables=self._rows_first(value)[first],
+            groups=tuple(g for g in self.own if g.group not in self.hidden),
         )
 
     def _consent(
@@ -610,29 +779,19 @@ class Answer:
         *,
         stay: tuple[FloatND, BoolND],
         active: BoolND,
-        lead: tuple[VarName, ...],
-        period: Period,
-        v_next: frozendict[RegimeName, FloatND],
-        flat_params: FlatParamsView,
-        solve_grids: SolveGrids | None,
+        couple: tuple[FloatND, BoolND],
+        single: FloatND,
     ) -> tuple[FloatND, BoolND]:
         """Formation by consent: both prefer the couple, strictly; else stay."""
-        evaluate = {
-            "period": period,
-            "v_next": v_next,
-            "flat_params": flat_params,
-            "solve_grids": solve_grids,
-        }
         if self.formed is None or self.counterparty is None:
             msg = "a consent rule needs the formed couple and the counterparty"
             raise TypeError(msg)
-        formed, own, other = self.formed
-        counterparty, slot = self.counterparty
-        couple, couple_defined = formed(**evaluate)
-        single, _ = counterparty(**evaluate)
-        n = len(lead)
-        couple_own = _broadcast_lead(x=couple[..., own], n=n)
-        couple_other = _broadcast_lead(x=couple[..., other], n=n)
+        _, own, other = self.formed
+        slot = self.counterparty[1]
+        joint, couple_defined = couple
+        n = active.ndim
+        couple_own = _broadcast_lead(x=joint[..., own], n=n)
+        couple_other = _broadcast_lead(x=joint[..., other], n=n)
         couple_defined = _broadcast_lead(x=couple_defined, n=n)
         other_single = _broadcast_lead(x=single[..., slot], n=n)
         values, feasible = stay
@@ -647,6 +806,38 @@ class Answer:
             jnp.where(eligible[..., None], couple_own[..., None], values),
             feasible | eligible,
         )
+
+
+def _union(*groups: tuple[ShockRows, ...]) -> tuple[ShockRows, ...]:
+    """Return every group once, in the order of its first mention."""
+    mentioned = tuple(g for each in groups for g in each)
+    names = unique_in_order(tuple(g.group for g in mentioned))
+    return tuple(next(g for g in mentioned if g.group == name) for name in names)
+
+
+def _by_row(
+    *,
+    fn: Callable[[frozendict[ShockGroupName, IntND]], tuple[FloatND, BoolND]],
+    groups: tuple[ShockRows, ...],
+) -> ByRow[tuple[FloatND, BoolND]]:
+    """Return `fn` at every joint row of `groups`, one row at a time.
+
+    A rule on actions compares the members' values at every stay action, so the rows
+    are looped over: the comparison's memory does not grow with their number.
+    """
+    if not groups:
+        return ByRow(tables=fn(frozendict()), groups=())
+    sizes = tuple(g.n_rows for g in groups)
+
+    def at(flat: ScalarInt) -> tuple[FloatND, BoolND]:
+        index = jnp.unravel_index(flat, sizes)
+        return fn(frozendict({g.group: i for g, i in zip(groups, index, strict=True)}))
+
+    tables = jax.lax.map(at, jnp.arange(math.prod(sizes), dtype=jnp.int32))
+    return ByRow(
+        tables=jax.tree.map(lambda x: x.reshape((*sizes, *x.shape[1:])), tables),
+        groups=groups,
+    )
 
 
 def _broadcast_lead[T: (FloatND, BoolND)](*, x: T, n: int) -> T:
@@ -675,13 +866,34 @@ def _arranged(*, table: tb.Table, axes: tuple[VarName, ...]) -> tuple[FloatND, B
 
 
 def expectation(
-    *, values: FloatND, defined: BoolND, weights: FloatND, n_states: int
+    *, values: FloatND, defined: BoolND, weights: FloatND, axis: int
 ) -> FloatND:
-    """Return the current-shock expectation of an answer, as the outer sum takes it."""
+    """Return the current-shock expectation of an answer, as the outer sum takes it.
+
+    `weights` broadcasts to `defined`; `axis` holds the rows.
+    """
     v = jnp.where(defined[..., None], values, -jnp.inf)
     w = weights[..., None]
     terms = jnp.where(w == 0, 0.0, w * v)
-    return jnp.sum(terms, axis=n_states)
+    return jnp.sum(terms, axis=axis)
+
+
+def observed_expectation(
+    *, answer: ByRow[tuple[FloatND, BoolND]], period: Period, params: Params
+) -> tuple[FloatND, BoolND]:
+    """Integrate an answer over the observed groups' rows, after the decision."""
+    values, defined = answer.tables
+    for group in answer.groups:
+        weights = group.weights(period=period, params=params)
+        values = expectation(
+            values=values,
+            defined=defined,
+            weights=weights.reshape((-1,) + (1,) * (defined.ndim - 1)),
+            axis=0,
+        )
+        # an undefined row of positive weight has made the value -inf
+        defined = jnp.ones(defined.shape[1:], dtype=bool)
+    return values, defined
 
 
 # ---------------------------------------------------------------------- builder
@@ -781,6 +993,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         owner_ctx: ModelContext,
         prefix: str,
         through: frozendict[StateName, Function],
+        observes: tuple[ShockName, ...],
     ) -> Answer:
         ctx, _ = projected(
             regime=regime,
@@ -789,10 +1002,33 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             prefix=prefix,
             through=through,
         )
+        own, hidden = drawn(ctx=ctx, observes=observes)
         sub = compile_sub(
-            ctx=ctx, periods=periods, targets=targets_of(regime), keep=(), budget=budget
+            ctx=ctx,
+            periods=periods,
+            targets=targets_of(regime),
+            keep=(CURRENT_DRAW,) if own else (),
+            budget=budget,
         )
-        return Answer(sub=sub, members=sub.ir.members, pareto=sub.ir.pareto)
+        return Answer(
+            sub=sub,
+            members=sub.ir.members,
+            pareto=sub.ir.pareto,
+            own=own,
+            hidden=hidden,
+        )
+
+    def drawn(
+        *, ctx: ModelContext, observes: tuple[ShockName, ...]
+    ) -> tuple[tuple[ShockRows, ...], frozenset[ShockGroupName]]:
+        """Return a destination's groups, if one is observed, and those that are not."""
+        groups = _shock_rows(ctx)
+        hidden = frozenset(
+            g.group
+            for g in groups
+            if g.realise.plan.physical_names.isdisjoint(observes)
+        )
+        return ((), frozenset()) if len(hidden) == len(groups) else (groups, hidden)
 
     def aux(
         *, fn: Function | None, path: str, ctx: ModelContext
@@ -811,13 +1047,15 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         sub_ctx: ModelContext,
         through: frozendict[StateName, Function],
         full: bool,
-        draws: bool,
+        keep_draw: bool,
+        own: tuple[ShockRows, ...] = (),
+        hidden: frozenset[ShockGroupName] = frozenset(),
     ) -> Answer:
         """A regime's problem with its divorce rule, on the source's grid."""
         declaration = cast("CompositionAction", ctx.user.composition_action)
         rule = declaration.rule
         keep = tuple(sub_ctx.action_names) if isinstance(rule, PCOnActions) else ()
-        if draws:
+        if keep_draw:
             keep = (*keep, CURRENT_DRAW)
         sub = compile_sub(
             ctx=sub_ctx,
@@ -837,7 +1075,28 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
                 owner_ctx=ctx,
                 prefix=prefix,
                 through=through,
+                observes=declaration.observes,
             )
+            unseen = {
+                g.group
+                for g in own
+                if g.group not in hidden
+                and g.realise.plan.physical_names.isdisjoint(declaration.observes)
+            }
+            shared = in_message_order(
+                frozenset(
+                    unseen & set(contexts[d.regime].user_regimes[d.regime].shocks)
+                )
+            )
+            if shared:
+                # whether both sides see one draw depends on what the couple's
+                # functions read
+                msg = (
+                    f"{ctx.regime}: a composition action into {d.regime}, which shares "
+                    f"the shock group(s) {list(shared)} with {ctx.regime} without "
+                    "observing them"
+                )
+                raise NotRepresentable(msg)
             slot = 0 if d.role is None else answer.members.index(d.role)
             destinations[member] = (answer, slot)
             adjustment = aux(
@@ -860,6 +1119,8 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
                 path="composition_action__available",
                 ctx=ctx,
             ),
+            own=own,
+            hidden=hidden,
         )
 
     declaration = cast("CompositionAction", root_ctx.user.composition_action)
@@ -871,7 +1132,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             sub_ctx=root_ctx,
             through=through_root,
             full=True,
-            draws=draws,
+            keep_draw=draws,
         )
     else:
         d = declaration.destinations.get("self")
@@ -879,35 +1140,32 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             msg = f"{root_ctx.regime}: a formation by a regime of several members"
             raise NotRepresentable(msg)
         couple_ctx = context(d.regime)
-        sub_ctx, couple_states = projected(
-            regime=d.regime,
-            projection=_landing_projection(declaration=d),
-            owner_ctx=root_ctx,
-            prefix="composition_action__destinations__self",
-            through=through_root,
-        )
         if couple_ctx.user.composition_action is None:
-            formed = Answer(
-                sub=compile_sub(
-                    ctx=sub_ctx,
-                    periods=periods,
-                    targets=targets_of(d.regime),
-                    keep=(),
-                    budget=budget,
-                ),
-                members=tuple(couple_ctx.user.members),
-                pareto=(),
-            )
-            formed = dataclasses.replace(
-                formed, members=formed.sub.ir.members, pareto=formed.sub.ir.pareto
+            formed = raw(
+                regime=d.regime,
+                projection=_landing_projection(declaration=d),
+                owner_ctx=root_ctx,
+                prefix="composition_action__destinations__self",
+                through=through_root,
+                observes=declaration.observes,
             )
         else:
+            sub_ctx, couple_states = projected(
+                regime=d.regime,
+                projection=_landing_projection(declaration=d),
+                owner_ctx=root_ctx,
+                prefix="composition_action__destinations__self",
+                through=through_root,
+            )
+            own, hidden = drawn(ctx=sub_ctx, observes=declaration.observes)
             formed = with_rule(
                 ctx=couple_ctx,
                 sub_ctx=sub_ctx,
                 through=couple_states,
                 full=False,
-                draws=False,
+                keep_draw=bool(own),
+                own=own,
+                hidden=hidden,
             )
         counterparty = rule.counterparty
         other = raw(
@@ -916,6 +1174,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             owner_ctx=root_ctx,
             prefix="composition_action__counterparty",
             through=through_root,
+            observes=declaration.observes,
         )
         # pylcm refuses a counterparty of several members (`Consent` needs singletons)
         keep = (CURRENT_DRAW,) if draws else ()
@@ -977,5 +1236,6 @@ __all__ = [
     "Answer",
     "compile_sub",
     "expectation",
+    "observed_expectation",
     "unsupported_composition",
 ]

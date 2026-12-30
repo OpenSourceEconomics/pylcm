@@ -327,6 +327,7 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
         cases
         | _joint_transition_models()
         | _divorce_variant_models()
+        | _observed_shock_models()
         | _review_models()
         | _staged_models()
         | _aggregator_models()
@@ -435,6 +436,23 @@ def _divorce_variant_models() -> dict[str, Callable[[], ModelAndParams]]:
     }
 
 
+def _observed_shock_models() -> dict[str, Callable[[], ModelAndParams]]:
+    """Composition actions that observe shocks only their destinations draw."""
+    divorces = ("one", "both", "two", "weight", "hidden", "own")
+    formations = ("plain", "divorce")
+    return {
+        f"observed_divorce_{variant}": functools.partial(
+            fm.observed_divorce_model, variant
+        )
+        for variant in divorces
+    } | {
+        f"observed_formation_{variant}": functools.partial(
+            fm.observed_formation_model, variant
+        )
+        for variant in formations
+    }
+
+
 def _joint_transition_models() -> dict[str, Callable[[], ModelAndParams]]:
     cases: dict[str, Callable[[], ModelAndParams]] = {
         "joint_transition_couple": fm.joint_transition_couple_model
@@ -497,6 +515,7 @@ SIMULATED = (
     "many_actions",
     "mortality",
     "normal_mixture_ar1",
+    "observed_divorce_one",
     "off_grid_clip_state",
     "phased_law",
     "stages_linked",
@@ -907,18 +926,47 @@ def _model_of_leaving(*, observes: tuple[str, ...]) -> Model:
     )
 
 
-def test_observing_a_shock_only_the_destination_draws_is_refused() -> None:
-    """The destination's own problem integrates its draw out before the choice.
+@pytest.mark.parametrize(("observes", "expected"), [(("offer",), 0.5), ((), 0.0)])
+def test_the_choice_to_leave_uses_the_offer_it_observes(
+    *, observes: tuple[str, ...], expected: float
+) -> None:
+    """Staying gives 0 and the offer is -1 or 1 with equal probability.
 
-    `GridSearch` gives E max(0, offer) = 0.5 at the nodes -1 and 1. Choosing after
-    the expectation would give 0, so the factored solver refuses the regime. It
-    solves the same action when it does not observe the offer.
+    Observed, the offer is taken only when it is 1: E max(0, offer) = 0.5. Not
+    observed, the choice compares 0 with its mean: max(0, E offer) = 0.
     """
-    with pytest.raises(UnsupportedModelError, match=r"observes \('offer',\)"):
-        _model_of_leaving(observes=("offer",))
-    unseen = _model_of_leaving(observes=())
-    values = unseen.solve(params={}, log_level="off").values
-    aaae(np.asarray(values[0]["stay"]).ravel(), [0.0], decimal=DECIMAL_PRECISION)
+    model = _model_of_leaving(observes=observes)
+    values = model.solve(params={}, log_level="off").values
+    aaae(np.asarray(values[0]["stay"]).ravel(), [expected], decimal=DECIMAL_PRECISION)
+
+
+def test_a_formed_couple_and_its_divorced_woman_see_one_observed_draw() -> None:
+    """The couple's divorce rule compares both at the draw the formation observes.
+
+    Only her single regime takes the factored solver: the couple's own divorce, into a
+    regime that shares its shock group, is refused.
+    """
+    model, params = fm.observed_formation_model("shared")
+    with _factored_regimes(only=frozenset({"single_her"})):
+        factored_model, _ = fm.observed_formation_model("shared")
+    solver = factored_model.user_regimes["single_her"].solver
+    assert isinstance(solver, FactoredGridSearch)
+    _assert_agree(
+        got=_values(model=factored_model, params=params),
+        expected=_values(model=model, params=params),
+    )
+
+
+def test_a_formed_couple_with_an_undeclared_shared_shock_is_refused() -> None:
+    """The couple and a divorced woman draw `mood`, and the couple does not observe it.
+
+    The formation observes it, so whether the couple's divorce rule compares both at
+    one draw depends on what the couple's functions read; the message says so.
+    """
+    with _factored_regimes(only=frozenset({"single_her"})):
+        model, params = fm.observed_formation_model("unseen")
+    with pytest.raises(UnsupportedModelError, match="apart_her, which shares"):
+        model.solve(params=params, log_level="off")
 
 
 def test_a_composition_action_into_another_stage_is_refused() -> None:

@@ -93,6 +93,17 @@ class DivorceRegimeId:
     dead: ScalarInt
 
 
+@categorical(ordered=False)
+class FormationRegimeId:
+    single_her: ScalarInt
+    single_him: ScalarInt
+    couple: ScalarInt
+    apart_her: ScalarInt
+    apart_him: ScalarInt
+    retired: ScalarInt
+    dead: ScalarInt
+
+
 @categorical(ordered=True)
 class Work:
     no: ScalarInt
@@ -923,6 +934,171 @@ def _divorce_model(
     }
 
 
+def observed_divorce_model(variant: str) -> ModelAndParams:
+    """The divorce model whose couple observes shocks that the singles draw.
+
+    `mood` scales the marginal utility of a single's consumption and `luck` adds to
+    it. `variant` is one of:
+    - `"one"` ⇒ she draws `mood`
+    - `"both"` ⇒ she and he draw `mood`, one draw for both
+    - `"two"` ⇒ she draws `mood` and he draws `luck`, both observed
+    - `"weight"` ⇒ as `"two"`, compared at the optimum (`PCOnWeight`)
+    - `"hidden"` ⇒ she draws both and the couple observes `mood` only
+    - `"own"` ⇒ she draws `mood`, and the couple draws `luck` itself
+    """
+    rule = "weight_stay" if variant == "weight" else "actions_stay"
+    base, params = divorce_model(rule)
+    regimes = dict(base.user_regimes)
+    her = {"hidden": ("mood", "luck")}.get(variant, ("mood",))
+    him = {"both": ("mood",), "two": ("luck",), "weight": ("luck",)}.get(variant, ())
+    for name, groups in (("single_her", her), ("single_him", him)):
+        regimes[name] = dataclasses.replace(
+            regimes[name], shocks=groups, functions={"utility": _MOODY[groups]}
+        )
+    couple = regimes["couple"]
+    action = couple.composition_action
+    assert action is not None
+    observes = ("mood", "luck") if variant in ("two", "weight") else ("mood",)
+    couple = dataclasses.replace(
+        couple, composition_action=dataclasses.replace(action, observes=observes)
+    )
+    if variant == "own":
+        couple = dataclasses.replace(
+            couple,
+            shocks=("luck",),
+            functions={
+                "utility": lcm.CollectiveUtility(
+                    utilities={"her": _married_her_lucky, "him": _married_him},
+                    tie_order=("her", "him"),
+                    objective=lcm.ParetoObjective(weights={"her": 0.6, "him": 0.4}),
+                )
+            },
+        )
+    model = Model(
+        regimes=regimes | {"couple": couple},
+        ages=AGES,
+        regime_id_class=DivorceRegimeId,
+        initial_nodes={AGES.exact_values[0]: "couple"},
+        edges={
+            "couple": {"couple": (0, 1), "retired": (2,)},
+            "single_her": {"single_her": (0, 1), "dead": (2,)},
+            "single_him": {"single_him": (0, 1), "dead": (2,)},
+        },
+        shocks={
+            name: group
+            for name, group in _mood_and_luck().items()
+            if name in {*her, *him, *couple.shocks}
+        },
+    )
+    return model, params
+
+
+def observed_formation_model(variant: str) -> ModelAndParams:
+    """A formation by consent that observes shocks of the couple and the counterparty.
+
+    She observes `mood`, which the couple draws, and `luck`, which the man she meets
+    draws. Where the couple may divorce, its rule reads its own `mood`. `variant` is
+    one of:
+    - `"plain"` ⇒ the couple cannot divorce
+    - `"divorce"` ⇒ the couple may divorce, and a divorced woman draws no shock
+    - `"shared"` ⇒ the couple observes `mood`, which a divorced woman draws too
+    - `"unseen"` ⇒ as `"shared"`, but the couple does not declare that it observes
+      `mood`
+    """
+    wealth = LinSpacedGrid(start=1.0, stop=10.0, n_points=8)
+    shared = variant in ("shared", "unseen")
+
+    def single(
+        *,
+        groups: tuple[str, ...] = (),
+        composition_action: lcm.CompositionAction | None = None,
+    ) -> Regime:
+        return Regime(
+            states={"wealth": wealth},
+            state_transitions={"wealth": _next_wealth},
+            actions={"consumption": CONSUMPTION},
+            functions={"utility": _MOODY[groups]},
+            constraints={"affordable": _affordable},
+            shocks=groups,
+            composition_action=composition_action,
+        )
+
+    formation = lcm.CompositionAction(
+        destinations={
+            "self": lcm.Destination(
+                regime="couple", role="her", projection={"wealth": _identity_wealth}
+            )
+        },
+        rule=lcm.Consent(
+            counterparty=lcm.Counterparty(
+                regime="single_him", role="him", projection={"wealth": _identity_wealth}
+            )
+        ),
+        observes=("mood", "luck"),
+    )
+    divorce = lcm.CompositionAction(
+        destinations={
+            member: lcm.Destination(
+                regime=f"apart_{member}",
+                projection={"wealth": _identity_wealth},
+                utility_adjustment=_divorce_cost_by_mood,
+            )
+            for member in ("her", "him")
+        },
+        rule=lcm.PCOnActions(),
+        available=_open_in_a_good_mood,
+        observes=("mood",) if variant == "shared" else (),
+    )
+    singles = ("single_her", "single_him", "apart_her", "apart_him")
+    model = Model(
+        regimes={
+            "single_her": single(composition_action=formation),
+            "single_him": single(groups=("luck",)),
+            "couple": Regime(
+                states={"wealth": wealth},
+                state_transitions={"wealth": _next_wealth},
+                actions={"consumption": CONSUMPTION},
+                constraints={"affordable": _affordable},
+                functions={
+                    "utility": lcm.CollectiveUtility(
+                        utilities={"her": _moody, "him": _married_him_alone},
+                        tie_order=("her", "him"),
+                    )
+                },
+                shocks=("mood",),
+                composition_action=None if variant == "plain" else divorce,
+            ),
+            "apart_her": single(groups=("mood",) if shared else ()),
+            "apart_him": single(),
+            "retired": Regime(
+                states={"wealth": wealth},
+                functions={
+                    "utility": lcm.CollectiveUtility(
+                        utilities={"her": _bequest_her, "him": _bequest_him},
+                        tie_order=("her", "him"),
+                    )
+                },
+            ),
+            "dead": _dead(),
+        },
+        ages=AGES,
+        regime_id_class=FormationRegimeId,
+        initial_nodes={AGES.exact_values[0]: ("single_her", "single_him")},
+        edges={
+            **{name: {name: (0, 1), "dead": (2,)} for name in singles},
+            "couple": {"couple": (0, 1), "retired": (2,)},
+        },
+        shocks=_mood_and_luck(),
+    )
+    return model, {
+        "discount_factor": 0.95,
+        **{
+            name: {"next_wealth": {"interest_rate": 0.03}}
+            for name in ("couple", *singles[: 2 if variant == "plain" else 4])
+        },
+    }
+
+
 def utility_variant_model(variant: str) -> ModelAndParams:
     """`alive` with a work choice, and a utility that tests one fact of the split.
 
@@ -1419,6 +1595,71 @@ def _single_her(*, consumption: ContinuousAction) -> FloatND:
 
 def _single_him(*, consumption: ContinuousAction) -> FloatND:
     return jnp.sqrt(consumption)
+
+
+def _mood_and_luck() -> dict[str, lcm_shocks.ShockGroup]:
+    return {
+        "mood": lcm_shocks.ShockGroup(
+            shocks={"mood": lcm_shocks.Normal(mu=0.0, sigma=0.4)},
+            nodes=lcm_shocks.Product(mood=lcm_shocks.GaussHermite(n=3)),
+        ),
+        "luck": lcm_shocks.ShockGroup(
+            shocks={
+                "luck": lcm_shocks.Discrete(
+                    categories=Windfall, probs=jnp.array([0.7, 0.3])
+                )
+            }
+        ),
+    }
+
+
+def _calm(*, consumption: ContinuousAction) -> FloatND:
+    return jnp.log(consumption)
+
+
+def _moody(*, consumption: ContinuousAction, mood: FloatND) -> FloatND:
+    return jnp.log(consumption) * (1.0 + mood) + mood
+
+
+def _lucky(*, consumption: ContinuousAction, luck: DiscreteState) -> FloatND:
+    return jnp.log(consumption) + 0.5 * luck
+
+
+def _moody_and_lucky(
+    *, consumption: ContinuousAction, mood: FloatND, luck: DiscreteState
+) -> FloatND:
+    return jnp.log(consumption + luck) * (1.0 + mood) + mood
+
+
+# a single's utility, by the shock groups it draws
+_MOODY = {
+    (): _calm,
+    ("mood",): _moody,
+    ("luck",): _lucky,
+    ("mood", "luck"): _moody_and_lucky,
+}
+
+
+def _married_him_alone(*, consumption: ContinuousAction) -> FloatND:
+    return jnp.log(0.9 * consumption) + 0.2
+
+
+def _married_her_lucky(
+    *,
+    consumption: ContinuousAction,
+    work: DiscreteAction,
+    premium: float,
+    luck: DiscreteState,
+) -> FloatND:
+    return _married_her(consumption=consumption, work=work, premium=premium) + luck
+
+
+def _open_in_a_good_mood(*, mood: FloatND, wealth: ContinuousState) -> BoolND:
+    return (mood > -0.1) & (wealth > 2.0)
+
+
+def _divorce_cost_by_mood(*, mood: FloatND) -> FloatND:
+    return -0.1 * (1.0 + mood)
 
 
 def _single_her_with_bonus(*, consumption: ContinuousAction, bonus: FloatND) -> FloatND:
