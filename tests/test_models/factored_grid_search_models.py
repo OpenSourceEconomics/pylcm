@@ -945,12 +945,19 @@ def observed_divorce_model(variant: str) -> ModelAndParams:
     - `"weight"` ⇒ as `"two"`, compared at the optimum (`PCOnWeight`)
     - `"hidden"` ⇒ she draws both and the couple observes `mood` only
     - `"own"` ⇒ she draws `mood`, and the couple draws `luck` itself
+    - `"shared"` ⇒ she draws `luck`, which the couple draws and reads, and he draws
+      `mood`, which the couple draws and nothing in it reads
     """
     rule = "weight_stay" if variant == "weight" else "actions_stay"
     base, params = divorce_model(rule)
     regimes = dict(base.user_regimes)
-    her = {"hidden": ("mood", "luck")}.get(variant, ("mood",))
-    him = {"both": ("mood",), "two": ("luck",), "weight": ("luck",)}.get(variant, ())
+    her = {"hidden": ("mood", "luck"), "shared": ("luck",)}.get(variant, ("mood",))
+    him = {
+        "both": ("mood",),
+        "shared": ("mood",),
+        "two": ("luck",),
+        "weight": ("luck",),
+    }.get(variant, ())
     for name, groups in (("single_her", her), ("single_him", him)):
         regimes[name] = dataclasses.replace(
             regimes[name], shocks=groups, functions={"utility": _MOODY[groups]}
@@ -958,14 +965,16 @@ def observed_divorce_model(variant: str) -> ModelAndParams:
     couple = regimes["couple"]
     action = couple.composition_action
     assert action is not None
-    observes = ("mood", "luck") if variant in ("two", "weight") else ("mood",)
+    observes = {"two": ("mood", "luck"), "weight": ("mood", "luck"), "shared": ()}.get(
+        variant, ("mood",)
+    )
     couple = dataclasses.replace(
         couple, composition_action=dataclasses.replace(action, observes=observes)
     )
-    if variant == "own":
+    if variant in ("own", "shared"):
         couple = dataclasses.replace(
             couple,
-            shocks=("luck",),
+            shocks=("luck",) if variant == "own" else ("mood", "luck"),
             functions={
                 "utility": lcm.CollectiveUtility(
                     utilities={"her": _married_her_lucky, "him": _married_him},
@@ -1002,11 +1011,16 @@ def observed_formation_model(variant: str) -> ModelAndParams:
     - `"plain"` ⇒ the couple cannot divorce
     - `"divorce"` ⇒ the couple may divorce, and a divorced woman draws no shock
     - `"shared"` ⇒ the couple observes `mood`, which a divorced woman draws too
-    - `"unseen"` ⇒ as `"shared"`, but the couple does not declare that it observes
-      `mood`
+    - `"utility_reads"`, `"helper_reads"` ⇒ as `"shared"`, but the couple does not
+      declare that it observes `mood`: her utility reads it, or only the option to
+      divorce does, through a function
+    - `"all_draw"` ⇒ as `"shared"`, and she draws `mood` while single too
+    - `"couple_lacks"` ⇒ as `"all_draw"`, but the couple does not draw `mood`
     """
     wealth = LinSpacedGrid(start=1.0, stop=10.0, n_points=8)
-    shared = variant in ("shared", "unseen")
+    shared = variant not in ("plain", "divorce")
+    helper = variant == "helper_reads"
+    lacks = variant == "couple_lacks"
 
     def single(
         *,
@@ -1041,18 +1055,23 @@ def observed_formation_model(variant: str) -> ModelAndParams:
             member: lcm.Destination(
                 regime=f"apart_{member}",
                 projection={"wealth": _identity_wealth},
-                utility_adjustment=_divorce_cost_by_mood,
+                utility_adjustment=None if helper or lacks else _divorce_cost_by_mood,
             )
             for member in ("her", "him")
         },
         rule=lcm.PCOnActions(),
-        available=_open_in_a_good_mood,
-        observes=("mood",) if variant == "shared" else (),
+        available=(
+            None if lacks else _open_if_cheerful if helper else _open_in_a_good_mood
+        ),
+        observes=("mood",) if variant in ("shared", "all_draw", "couple_lacks") else (),
     )
     singles = ("single_her", "single_him", "apart_her", "apart_him")
     model = Model(
         regimes={
-            "single_her": single(composition_action=formation),
+            "single_her": single(
+                groups=("mood",) if variant in ("all_draw", "couple_lacks") else (),
+                composition_action=formation,
+            ),
             "single_him": single(groups=("luck",)),
             "couple": Regime(
                 states={"wealth": wealth},
@@ -1061,11 +1080,19 @@ def observed_formation_model(variant: str) -> ModelAndParams:
                 constraints={"affordable": _affordable},
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"her": _moody, "him": _married_him_alone},
+                        utilities={
+                            "her": _calm
+                            if helper or lacks
+                            else _content
+                            if shared
+                            else _moody,
+                            "him": _married_him_alone,
+                        },
                         tie_order=("her", "him"),
-                    )
+                    ),
+                    **({"cheerful": _cheerful} if helper else {}),
                 },
-                shocks=("mood",),
+                shocks=() if lacks else ("mood",),
                 composition_action=None if variant == "plain" else divorce,
             ),
             "apart_her": single(groups=("mood",) if shared else ()),
@@ -1621,6 +1648,10 @@ def _moody(*, consumption: ContinuousAction, mood: FloatND) -> FloatND:
     return jnp.log(consumption) * (1.0 + mood) + mood
 
 
+def _content(*, consumption: ContinuousAction, mood: FloatND) -> FloatND:
+    return jnp.log(consumption) + 0.2 + 0.1 * mood
+
+
 def _lucky(*, consumption: ContinuousAction, luck: DiscreteState) -> FloatND:
     return jnp.log(consumption) + 0.5 * luck
 
@@ -1656,6 +1687,14 @@ def _married_her_lucky(
 
 def _open_in_a_good_mood(*, mood: FloatND, wealth: ContinuousState) -> BoolND:
     return (mood > -0.1) & (wealth > 2.0)
+
+
+def _cheerful(*, mood: FloatND) -> BoolND:
+    return mood > -0.1
+
+
+def _open_if_cheerful(*, cheerful: BoolND) -> BoolND:
+    return cheerful
 
 
 def _divorce_cost_by_mood(*, mood: FloatND) -> FloatND:

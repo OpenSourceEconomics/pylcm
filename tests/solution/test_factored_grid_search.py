@@ -437,9 +437,16 @@ def _divorce_variant_models() -> dict[str, Callable[[], ModelAndParams]]:
 
 
 def _observed_shock_models() -> dict[str, Callable[[], ModelAndParams]]:
-    """Composition actions that observe shocks only their destinations draw."""
-    divorces = ("one", "both", "two", "weight", "hidden", "own")
-    formations = ("plain", "divorce")
+    """Composition actions whose destinations draw shocks that the decision sees."""
+    divorces = ("one", "both", "two", "weight", "hidden", "own", "shared")
+    formations = (
+        "plain",
+        "divorce",
+        "shared",
+        "utility_reads",
+        "helper_reads",
+        "all_draw",
+    )
     return {
         f"observed_divorce_{variant}": functools.partial(
             fm.observed_divorce_model, variant
@@ -940,32 +947,15 @@ def test_the_choice_to_leave_uses_the_offer_it_observes(
     aaae(np.asarray(values[0]["stay"]).ravel(), [expected], decimal=DECIMAL_PRECISION)
 
 
-def test_a_formed_couple_and_its_divorced_woman_see_one_observed_draw() -> None:
-    """The couple's divorce rule compares both at the draw the formation observes.
+def test_a_formed_couple_that_observes_a_shock_it_does_not_draw_is_refused() -> None:
+    """The couple observes the `mood` of a divorced woman and does not draw it.
 
-    Only her single regime takes the factored solver: the couple's own divorce, into a
-    regime that shares its shock group, is refused.
+    `GridSearch` gives the couple's decision a draw of its own there, not the draw the
+    formation sees, so the formation is refused.
     """
-    model, params = fm.observed_formation_model("shared")
-    with _factored_regimes(only=frozenset({"single_her"})):
-        factored_model, _ = fm.observed_formation_model("shared")
-    solver = factored_model.user_regimes["single_her"].solver
-    assert isinstance(solver, FactoredGridSearch)
-    _assert_agree(
-        got=_values(model=factored_model, params=params),
-        expected=_values(model=model, params=params),
-    )
-
-
-def test_a_formed_couple_with_an_undeclared_shared_shock_is_refused() -> None:
-    """The couple and a divorced woman draw `mood`, and the couple does not observe it.
-
-    The formation observes it, so whether the couple's divorce rule compares both at
-    one draw depends on what the couple's functions read; the message says so.
-    """
-    with _factored_regimes(only=frozenset({"single_her"})):
-        model, params = fm.observed_formation_model("unseen")
-    with pytest.raises(UnsupportedModelError, match="apart_her, which shares"):
+    with _factored_regimes():
+        model, params = fm.observed_formation_model("couple_lacks")
+    with pytest.raises(UnsupportedModelError, match="which apart_her draws and the"):
         model.solve(params=params, log_level="off")
 
 
@@ -1279,13 +1269,6 @@ def test_period_signature_is_keyed_by_function_name() -> None:
     assert first != signature(("a", "first"), ("z", "second"))
 
 
-def _shared_shock(build: SolverBuildContext) -> SolverBuildContext:
-    regimes = dict(build.user_regimes)
-    for name in ("couple", "single_her"):
-        regimes[name] = dataclasses.replace(regimes[name], shocks=("risk",))
-    return dataclasses.replace(build, user_regimes=frozendict(regimes))
-
-
 def _gated_destination(build: SolverBuildContext) -> SolverBuildContext:
     gated = _captured_builds(fm.gated_edge_model)["alive"].laws["alive"]
     assert gated.gated_edges
@@ -1301,10 +1284,9 @@ def _gated_destination(build: SolverBuildContext) -> SolverBuildContext:
             "sharded states",
         ),
         (lambda b: dataclasses.replace(b, action_partitions=2), "action partitions"),
-        (_shared_shock, "shares the shock group"),
         (_gated_destination, "edges are gated"),
     ],
-    ids=["sharded_states", "action_partitions", "shared_shock", "gated_destination"],
+    ids=["sharded_states", "action_partitions", "gated_destination"],
 )
 def test_declaration_refusals_need_no_second_device(
     *, change: Callable[[SolverBuildContext], SolverBuildContext], match: str

@@ -18,7 +18,8 @@ as the destination's own problem at the projected state (`composition_queries.py
   projections.
 - a shock group that an action observes and a destination draws is one draw for every
   problem behind that decision: a problem that draws the group keeps its rows, the
-  rule is applied once per joint row, and the group's expectation comes last.
+  rule is applied once per joint row, and the group's expectation comes last. A
+  group the root draws too is read at the root's own row instead.
 
 The value the solve publishes is the current-shock expectation of the rule's answer.
 Simulation keeps pylcm's own composition queries, which read only those values.
@@ -29,7 +30,7 @@ import inspect
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import cast
+from typing import Self, cast
 
 import jax
 import jax.numpy as jnp
@@ -66,6 +67,7 @@ from _lcm.bellman_compiler.solver.admission import (
     PlanOptions,
     compile_group,
 )
+from _lcm.composition_actions import composition_action_functions
 from _lcm.current_iid import CurrentIIDPlan
 from _lcm.params.edges import POINTS
 from _lcm.solution.contract import SolverBuildContext
@@ -362,6 +364,30 @@ def _shock_rows(ctx: ModelContext) -> tuple[ShockRows, ...]:
     )
 
 
+def _shocks_read(*, build: SolverBuildContext, period: int) -> tuple[ShockName, ...]:
+    """Return the shocks a regime draws that its problem or its rule reads.
+
+    A decision on the composition sees them without naming them in `observes`, as in
+    `GridSearch`: its destinations are then evaluated at the same draw. A shock that
+    the regime draws and nothing reads stays hidden.
+    """
+    plan = build.current_iid_plans.get(period)
+    if plan is None:
+        return ()
+    declared = composition_action_functions(
+        declaration=build.user_regimes[build.regime_name].composition_action,
+        phase="solve",
+    )
+    pending = [build.Q_and_F_functions[period], *(declared[path] for path in declared)]
+    read: set[str] = set()
+    while pending:
+        arguments = inspect.signature(pending.pop()).parameters
+        new = tuple(name for name in arguments if name not in read)
+        read.update(new)
+        pending += [build.functions[name] for name in new if name in build.functions]
+    return in_message_order(plan.physical_names & read)
+
+
 @dataclass(frozen=True, eq=False, kw_only=True)
 class ByRow[T: (FloatND, BoolND, tuple[FloatND, BoolND])]:
     """Tables whose leading axes are the rows of observed shock groups."""
@@ -373,6 +399,28 @@ class ByRow[T: (FloatND, BoolND, tuple[FloatND, BoolND])]:
         """Return the tables at one row of every group."""
         index = tuple(row[g.group] for g in self.groups)
         return jax.tree.map(lambda x: x[index], self.tables)
+
+    def on_draw(
+        self, *, draw: frozendict[ShockGroupName, IntND], n_states: int
+    ) -> Self:
+        """Return the tables with the groups of `draw` read at its joint rows.
+
+        `draw` gives the row of each group at every joint row of the source's own
+        current shocks. That one axis follows the states, as in the source's problem.
+        """
+        shared = tuple(i for i, g in enumerate(self.groups) if g.group in draw)
+        if not shared:
+            return self
+        rest = tuple(g for g in self.groups if g.group not in draw)
+        index = tuple(draw[self.groups[i].group] for i in shared)
+
+        def read(x: ValueND) -> ValueND:
+            rows = jnp.moveaxis(x, shared, tuple(range(len(shared))))[index]
+            return jnp.moveaxis(rows, 0, len(rest) + n_states)
+
+        return dataclasses.replace(
+            self, tables=jax.tree.map(read, self.tables), groups=rest
+        )
 
 
 # ------------------------------------------------------------------ sub-problems
@@ -556,6 +604,9 @@ class Answer:
     hidden: frozenset[ShockGroupName] = frozenset()
     """The groups among `own` that the decision does not observe."""
 
+    draw: frozendict[ShockGroupName, IntND] = frozendict()
+    """The root's own current shocks: each group's row at every joint row."""
+
     def __call__(
         self,
         *,
@@ -594,7 +645,7 @@ class Answer:
                 v_next=v_next,
                 flat_params=flat_params,
                 solve_grids=solve_grids,
-            )
+            ).on_draw(draw=self.draw, n_states=len(ir.states))
 
         available = None if self.available is None else aux(self.available)
         adjustments = {member: aux(fn) for member, fn in self.adjustments.items()}
@@ -696,8 +747,13 @@ class Answer:
         for member in self.members:
             raw, defined = outside[member]
             slot = self.destinations[member][1]
-            raw = _broadcast_lead(x=raw[..., slot], n=len(lead))
-            defined = _broadcast_lead(x=defined, n=len(lead))
+            # one member's destination may share the source's draw and the other's not
+            raw = jnp.broadcast_to(
+                _broadcast_lead(x=raw[..., slot], n=len(lead)), active.shape
+            )
+            defined = jnp.broadcast_to(
+                _broadcast_lead(x=defined, n=len(lead)), active.shape
+            )
             if member in adjustments:
                 raw = raw + jnp.where(active, adjustments[member], 0.0)
             payoffs.append(raw)
@@ -986,6 +1042,13 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             functions,
         )
 
+    def seen_by(regime: RegimeName) -> tuple[ShockName, ...]:
+        """Return the shocks a regime's decision on the composition sees."""
+        action = contexts[regime].user_regimes[regime].composition_action
+        return cast("CompositionAction", action).observes + _shocks_read(
+            build=contexts[regime], period=period
+        )
+
     def raw(
         *,
         regime: RegimeName,
@@ -1041,6 +1104,32 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         )
         return bind(fn=fn, name=path, ctx=ctx, dag_names=dag), path
 
+    def refuse_a_draw_the_couple_lacks(
+        *, couple: ModelContext, destination: RegimeName
+    ) -> None:
+        """Refuse a formed couple that observes a shock only its destination draws.
+
+        `GridSearch` gives the couple's decision a draw of its own there, apart from
+        the draw of the same group that the formation sees; one draw for all would
+        give another value.
+        """
+        action = cast("CompositionAction", couple.user.composition_action)
+        drawn_here = set(couple.user.shocks)
+        plan = contexts[destination].current_iid_plans.get(period)
+        apart = tuple(
+            group
+            for group, binding, _ in (() if plan is None else plan.bindings)
+            if group not in drawn_here
+            and not set(binding.group.order).isdisjoint(action.observes)
+        )
+        if apart:
+            msg = (
+                f"its formation reads {couple.regime}, which observes the "
+                f"shock group(s) {list(apart)}, which {destination} draws and the "
+                "couple does not"
+            )
+            raise NotRepresentable(msg)
+
     def with_rule(
         *,
         ctx: ModelContext,
@@ -1050,6 +1139,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         keep_draw: bool,
         own: tuple[ShockRows, ...] = (),
         hidden: frozenset[ShockGroupName] = frozenset(),
+        draw: frozendict[ShockGroupName, IntND] = frozendict(),
     ) -> Answer:
         """A regime's problem with its divorce rule, on the source's grid."""
         declaration = cast("CompositionAction", ctx.user.composition_action)
@@ -1064,10 +1154,13 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             keep=keep,
             budget=budget,
         )
+        seen = seen_by(ctx.regime)
         destinations = {}
         adjustments = {}
         for member in ctx.user.members:
             d = declaration.destinations[member]
+            if not full:
+                refuse_a_draw_the_couple_lacks(couple=ctx, destination=d.regime)
             prefix = f"composition_action__destinations__{member}"
             answer = raw(
                 regime=d.regime,
@@ -1075,28 +1168,8 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
                 owner_ctx=ctx,
                 prefix=prefix,
                 through=through,
-                observes=declaration.observes,
+                observes=seen,
             )
-            unseen = {
-                g.group
-                for g in own
-                if g.group not in hidden
-                and g.realise.plan.physical_names.isdisjoint(declaration.observes)
-            }
-            shared = in_message_order(
-                frozenset(
-                    unseen & set(contexts[d.regime].user_regimes[d.regime].shocks)
-                )
-            )
-            if shared:
-                # whether both sides see one draw depends on what the couple's
-                # functions read
-                msg = (
-                    f"{ctx.regime}: a composition action into {d.regime}, which shares "
-                    f"the shock group(s) {list(shared)} with {ctx.regime} without "
-                    "observing them"
-                )
-                raise NotRepresentable(msg)
             slot = 0 if d.role is None else answer.members.index(d.role)
             destinations[member] = (answer, slot)
             adjustment = aux(
@@ -1121,10 +1194,22 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             ),
             own=own,
             hidden=hidden,
+            draw=draw,
         )
 
     declaration = cast("CompositionAction", root_ctx.user.composition_action)
-    draws = root_ctx.current_plan is not None
+    plan = root_ctx.current_plan
+    root_draw: frozendict[ShockGroupName, IntND] = (
+        frozendict()
+        if plan is None
+        else frozendict(
+            {
+                group: plan.indices[:, column]
+                for column, (group, _, _) in enumerate(plan.bindings)
+            }
+        )
+    )
+    draws = plan is not None
     rule = declaration.rule
     if not isinstance(rule, Consent):
         answer = with_rule(
@@ -1133,6 +1218,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             through=through_root,
             full=True,
             keep_draw=draws,
+            draw=root_draw,
         )
     else:
         d = declaration.destinations.get("self")
@@ -1140,6 +1226,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             msg = f"{root_ctx.regime}: a formation by a regime of several members"
             raise NotRepresentable(msg)
         couple_ctx = context(d.regime)
+        seen = seen_by(root_ctx.regime)
         if couple_ctx.user.composition_action is None:
             formed = raw(
                 regime=d.regime,
@@ -1147,7 +1234,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
                 owner_ctx=root_ctx,
                 prefix="composition_action__destinations__self",
                 through=through_root,
-                observes=declaration.observes,
+                observes=seen,
             )
         else:
             sub_ctx, couple_states = projected(
@@ -1157,7 +1244,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
                 prefix="composition_action__destinations__self",
                 through=through_root,
             )
-            own, hidden = drawn(ctx=sub_ctx, observes=declaration.observes)
+            own, hidden = drawn(ctx=sub_ctx, observes=seen)
             formed = with_rule(
                 ctx=couple_ctx,
                 sub_ctx=sub_ctx,
@@ -1174,7 +1261,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             owner_ctx=root_ctx,
             prefix="composition_action__counterparty",
             through=through_root,
-            observes=declaration.observes,
+            observes=seen,
         )
         # pylcm refuses a counterparty of several members (`Consent` needs singletons)
         keep = (CURRENT_DRAW,) if draws else ()
@@ -1192,6 +1279,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
                 formed.members.index(counterparty.role),
             ),
             counterparty=(other, 0),
+            draw=root_draw,
             available=aux(
                 fn=declaration.available,
                 path="composition_action__available",

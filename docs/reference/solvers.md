@@ -401,12 +401,13 @@ program over the source grid, and applying the composition rule to those values:
 `available` predicate. The value is the current-shock expectation of the Full answer,
 as under `GridSearch`. A shock group that the action `observes` and only a destination
 draws is integrated out after the decision: the destination is solved and the rule
-applied at every row of the group. Refused by name: `MutualConsent` (a transfer),
+applied at every row of the group. A group that the regime draws too is one draw for
+both, as long as the decision sees it: the action `observes` it, or a function of the
+regime reads it. Refused by name: `MutualConsent` (a transfer),
 `PCOnWeight` with a Pareto-weight state, sampled outside options (`nodes`), `Phased`
-projections, a destination that shares a shock group with the source, whose shock laws
-read its states or whose edges are gated, a couple formed by `Consent` that shares an
-observed shock group with a destination of its own action without observing it, and
-destination grids that clip or raise on the projected state.
+projections, a destination whose shock laws read its states or whose edges are gated, a
+couple formed by `Consent` whose action observes a shock that its destination draws and
+the couple does not, and destination grids that clip or raise on the projected state.
 
 A regime using a construct the compiler does not support raises
 `lcm.exceptions.UnsupportedModelError`; it is never solved by another solver.

@@ -59,13 +59,10 @@ type TargetGrids = frozendict[RegimeName, frozendict[VarName, ReadOnlyHostArray 
 def _unsupported_destination(build: SolverBuildContext) -> str | None:
     """Return why a destination of the regime's composition action is not lowered.
 
-    The composition answers each destination's problem on its own: a current shock it
-    shares with the source would be integrated out instead of read at the source's
-    draw, and a gate on its edges would be ignored. The composition lowers each
-    destination's own problem, so a construct the IR refuses there refuses the source.
+    The composition lowers each destination's own problem, so a construct the IR
+    refuses there refuses the source. A gate on its edges would be ignored.
     """
     regime = build.regime_name
-    own = set(build.user_regimes[regime].shocks)
     for destination in reached_regimes(regime=regime, user_regimes=build.user_regimes):
         if destination == regime:
             continue  # the root's own shocks are the composition's draw
@@ -73,12 +70,6 @@ def _unsupported_destination(build: SolverBuildContext) -> str | None:
         if reason:
             # the wording the lowering of the destination gives at the first solve
             return f"{destination}: {reason}"
-        shared = own & set(build.user_regimes[destination].shocks)
-        if shared:
-            return (
-                f"a composition action into {destination}, which shares the shock "
-                f"group(s) {sorted(shared)} with {regime}"
-            )
         law = build.laws.get(destination)
         if law is not None and law.gated_edges:
             return (
