@@ -1836,6 +1836,9 @@ def staged_model(variant: str) -> ModelAndParams:
     return model, params
 
 
+HALF_YEARS = AgeGrid(start=25, inclusive_stop=26, step="6M")
+
+
 def _final_worth(*, wealth: ContinuousState) -> FloatND:
     return 0.1 * wealth
 
@@ -1862,7 +1865,11 @@ def _next_wealth_with_gift(
 
 
 def timed_support_model(coordinate: str) -> ModelAndParams:
-    """A wealth lottery whose support reads the `"age"` or the `"period"`."""
+    """A wealth lottery whose support reads the `"age"` or the `"period"`.
+
+    The ages are half years from 25 on, so an age never equals its period.
+    """
+    first, middle, _ = HALF_YEARS.exact_values
     windfall = JointTransition(
         support_size=2,
         support={"age": _gift_by_age, "period": _gift_by_period}[coordinate],
@@ -1871,7 +1878,7 @@ def timed_support_model(coordinate: str) -> ModelAndParams:
     )
     wealth = LinSpacedGrid(start=1.0, stop=10.0, n_points=6)
     model = Model(
-        ages=AGES,
+        ages=HALF_YEARS,
         regimes={
             "alive": Regime(
                 states={"wealth": wealth},
@@ -1888,13 +1895,10 @@ def timed_support_model(coordinate: str) -> ModelAndParams:
             ),
         },
         regime_id_class=RegimeId,
-        initial_nodes={AGES.exact_values[0]: "alive"},
-        edges=ALIVE_EDGES,
+        initial_nodes={first: "alive"},
+        edges={"alive": {"alive": first, "dead": middle}},
     )
     return model, {"discount_factor": 0.95}
-
-
-HALF_YEARS = AgeGrid(start=25, inclusive_stop=26, step="6M")
 
 
 @beartype

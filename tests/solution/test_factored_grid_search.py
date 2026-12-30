@@ -2049,7 +2049,12 @@ def _term_irs(
 
 # Cases whose utility is a sum the rule splits into several terms.
 _SPLIT_FIRES = frozenset(
-    {"switching_cost", "switching_cost_changed", "switching_cost_function"}
+    {
+        "switching_cost",
+        "switching_cost_changed",
+        "switching_cost_function",
+        "utility_reads_a_float_and_a_code_shock",
+    }
 )
 
 
