@@ -16,7 +16,7 @@ from dags import get_free_arguments
 
 from _lcm.bellman_compiler.frontend.binding import Bound, bind
 from _lcm.bellman_compiler.frontend.context import ModelContext
-from _lcm.bellman_compiler.ir.facts import InputSpec, analyze
+from _lcm.bellman_compiler.ir.facts import InputSpec, NodeShape, analyze
 from _lcm.bellman_compiler.ir.params import ParamAddress, Params
 from _lcm.typing import ArgumentTree
 from lcm.typing import FloatND, FunctionName, ReferenceName
@@ -67,13 +67,15 @@ def is_discounted_sum(
     )
     if facts.terms is None or not set(facts.signature) >= _TERMS:
         return False
-    inputs = dict(
-        zip(
-            facts.signature,
-            facts.closed.jaxpr.invars[: len(facts.signature)],
-            strict=True,
-        )
-    )
+    # A structured argument occupies one jaxpr input per leaf. Only the two
+    # scalar terms are compared below; advance over every other argument whole.
+    inputs = {}
+    position = 0
+    for name in facts.signature:
+        spec = dtypes.get(name)
+        if name in _TERMS:
+            inputs[name] = facts.closed.jaxpr.invars[position]
+        position += len(spec.leaves) if isinstance(spec, NodeShape) else 1
     utility = [t for t in facts.terms if t.ref is inputs["utility"]]
     continuation = [t for t in facts.terms if t.ref is inputs["CE"]]
     return (

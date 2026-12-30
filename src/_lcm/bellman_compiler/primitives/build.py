@@ -6,7 +6,10 @@ of its scope's grids. A weight past the outer nodes extends linearly as pylcm's
 continuation does, where the factor asks for it.
 """
 
+import math
+
 import jax.numpy as jnp
+import numpy as np
 
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Factor, VarName
 from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Step
@@ -111,6 +114,8 @@ def _table_bytes(*, ir: BellmanIR, step: Step) -> int:
     """Float64 values; a read's support flags; a mask's booleans; a coordinate."""
     n = ir.size(step.axes)
     f = step.factor
+    if f is not None and f.kind == "agg_arg" and f.output is not None:
+        return n * _argument_cell_bytes(f)
     if f is not None and f.kind == "read":
         return n * 11
     if f is not None and f.kind == "mask":
@@ -136,14 +141,26 @@ def _temp_bytes(
         return 0
     out = ir.size(step.axes)
     n = out // (ir.vars[f.out_var].size if f.interp and f.out_var is not None else 1)
-    # otherwise 16 values per point of a chunk
+    # The number of grid cells determines chunking; event axes affect bytes only.
+    cell_bytes = _argument_cell_bytes(f) if f.kind == "agg_arg" else 8
     if n > EVAL_CHUNK:
-        b = n * 8 + (workspace if workspace is not None else EVAL_CHUNK * 8 * 16)
+        padded = -(-n // EVAL_CHUNK) * EVAL_CHUNK if f.kind == "agg_arg" else n
+        b = padded * cell_bytes + (
+            workspace if workspace is not None else EVAL_CHUNK * max(8, cell_bytes) * 16
+        )
     else:
-        b = n * 8 * 2
+        b = n * cell_bytes * 2
     if f.coords:
         b += out * (4 + 8) * 2 ** sum(not c[3] for c in f.coords)
     return b
+
+
+def _argument_cell_bytes(factor: Factor) -> int:
+    """Return one argument leaf's storage, including every event-axis element."""
+    if factor.output is None:
+        msg = f"aggregator argument {factor.id} has no output shape"
+        raise ValueError(msg)
+    return math.prod(factor.output.shape) * np.dtype(factor.output.dtype).itemsize
 
 
 def _factor(step: Step) -> Factor:
@@ -173,6 +190,8 @@ def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     del inputs
     f = _factor(step)
     n = ir.size(step.axes) * (2 ** sum(not c[3] for c in f.coords) if f.coords else 1)
+    if f.kind == "agg_arg" and f.output is not None:
+        n *= math.prod(f.output.shape)
     if f.kind == "weight" and f.interp and f.out_var is not None:
         # a split read stores the coordinate, not weights over the read axis
         n //= ir.vars[f.out_var].size

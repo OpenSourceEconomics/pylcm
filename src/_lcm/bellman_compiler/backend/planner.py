@@ -793,13 +793,17 @@ def _koopmans_step(
     made = {s.id for s in built.steps if s.kind == "build"}
     cont = [t for t in terms if t not in made]
     utility = [t for t in terms if t not in cont]
-    args: dict[ParameterName, StepId] = {}
+    args: dict[ParameterName, tuple[StepId, ...]] = {}
     inputs = utility + cont
-    for name, factor in ir.aggregator.args:
-        built, args[name] = _build(
-            planning=planning, built=built, factor=ir.factor(factor)
-        )
-        inputs.append(args[name])
+    for argument in ir.aggregator.args:
+        leaves = []
+        for factor in argument.factors:
+            built, leaf = _build(
+                planning=planning, built=built, factor=ir.factor(factor)
+            )
+            leaves.append(leaf)
+            inputs.append(leaf)
+        args[argument.name] = tuple(leaves)
     return _emit(
         planning=planning,
         built=built,

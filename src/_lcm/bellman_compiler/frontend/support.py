@@ -13,6 +13,7 @@ from _lcm.bellman_compiler.frontend.context import (
     ModelContext,
     NotRepresentable,
 )
+from _lcm.bellman_compiler.ir.graph import carries_member_axis
 from _lcm.certainty_equivalent import CertaintyEquivalent, aggregates_nonlinearly
 from _lcm.solution.grid_search import GridSearch
 from _lcm.utils.containers import in_message_order
@@ -170,7 +171,7 @@ def _unsupported_reasons(user: Regime) -> tuple[str, ...]:  # noqa: C901, PLR091
             # `Phased` one is read for the solve
             if isinstance(value, Mapping):
                 reasons.append("declares a Koopmans aggregator per member")
-            elif isinstance(value, Decoupled) and len(user.members) > 1:
+            elif isinstance(value, Decoupled) and carries_member_axis(user.members):
                 reasons.append("declares a Decoupled aggregator for several members")
             continue
         if name == "certainty_equivalent" and isinstance(value, CertaintyEquivalent):

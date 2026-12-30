@@ -32,11 +32,15 @@ from numpy.testing import assert_array_almost_equal as aaae
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
-from _lcm.bellman_compiler.frontend.binding import bind, regime_probabilities
+from _lcm.bellman_compiler.frontend.aggregators import is_discounted_sum
+from _lcm.bellman_compiler.frontend.binding import Bound, bind, regime_probabilities
 from _lcm.bellman_compiler.frontend.context import ModelContext, NotRepresentable
+from _lcm.bellman_compiler.frontend.functions import ArgumentLeaf
 from _lcm.bellman_compiler.frontend.support import aggregation, unsupported
 from _lcm.bellman_compiler.ir import facts
 from _lcm.bellman_compiler.ir.graph import (
+    Aggregator,
+    AggregatorArgument,
     BellmanIR,
     Factor,
     LoweringHooks,
@@ -47,9 +51,10 @@ from _lcm.bellman_compiler.ir.graph import (
     read_only_grid,
 )
 from _lcm.bellman_compiler.ir.params import FlatParamsView, ParamAddress, Params
-from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Step
-from _lcm.bellman_compiler.primitives import tables
+from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Koopmans, Step
+from _lcm.bellman_compiler.primitives import build, env, koopmans, tables
 from _lcm.bellman_compiler.primitives.env import Grids, block_coordinates, evaluate
+from _lcm.bellman_compiler.primitives.registry import EvalContext
 from _lcm.bellman_compiler.rules.graph import split_reads
 from _lcm.bellman_compiler.rules.plan import elimination_order, stay_switch
 from _lcm.bellman_compiler.solver import (
@@ -123,6 +128,7 @@ from lcm.typing import (
     DiscreteState,
     FloatND,
     IntND,
+    ReferenceName,
     RegimeName,
     ScalarInt,
     UserParams,
@@ -4421,3 +4427,585 @@ def test_a_decoupled_smoothed_max_may_reduce_one_action_after_another(
         rtol=1e-12 if X64_ENABLED else 1e-5,
         atol=1e-12 if X64_ENABLED else 1e-5,
     )
+
+
+@categorical(ordered=False)
+class _StructuredAggregatorRegimeId:
+    source: ScalarInt
+    target: ScalarInt
+
+
+@categorical(ordered=False)
+class _StructuredAggregatorChoice:
+    first: ScalarInt
+    second: ScalarInt
+
+
+def _structured_aggregator_flow(*, choice: DiscreteAction) -> FloatND:
+    return 7.0 + choice
+
+
+def _structured_aggregator_terminal(*, outcome: DiscreteState) -> FloatND:
+    return 11.0 * (1 - outcome)
+
+
+def _structured_aggregator_outcome(*, choice: DiscreteAction) -> DiscreteState:
+    return choice
+
+
+def _structured_aggregator_bundle() -> tuple[FloatND, FloatND]:
+    return jnp.asarray(2.0), jnp.asarray(3.0)
+
+
+def _structured_aggregator_mapping() -> frozendict[str, FloatND]:
+    return frozendict({"first": jnp.asarray(2.0), "second": jnp.asarray(3.0)})
+
+
+def _structured_aggregator_mixed() -> tuple[IntND, FloatND]:
+    return jnp.asarray(1, dtype=jnp.int32), jnp.asarray([2.0, 3.0])
+
+
+def _structured_aggregator_fee() -> FloatND:
+    return jnp.asarray(5.0)
+
+
+def _structured_generic_leading(
+    *, bundle: tuple[FloatND, FloatND], fee: FloatND, utility: FloatND, CE: FloatND
+) -> FloatND:
+    del CE
+    return fee + bundle[0] * utility
+
+
+def _structured_generic_trailing(
+    *, utility: FloatND, CE: FloatND, bundle: tuple[FloatND, FloatND], fee: FloatND
+) -> FloatND:
+    del CE
+    return fee + bundle[0] * utility
+
+
+def _structured_generic_mapping_leading(
+    *, bundle: frozendict[str, FloatND], fee: FloatND, utility: FloatND, CE: FloatND
+) -> FloatND:
+    del CE
+    return fee + bundle["first"] * utility
+
+
+def _structured_generic_mapping_trailing(
+    *, utility: FloatND, CE: FloatND, bundle: frozendict[str, FloatND], fee: FloatND
+) -> FloatND:
+    del CE
+    return fee + bundle["first"] * utility
+
+
+def _structured_generic_mixed(
+    *, bundle: tuple[IntND, FloatND], fee: FloatND, utility: FloatND, CE: FloatND
+) -> FloatND:
+    del CE
+    return fee + bundle[1][bundle[0]] * utility
+
+
+def _structured_undiscounted(*, utility: FloatND, CE: FloatND) -> FloatND:
+    return utility + CE
+
+
+def _structured_discounted_tuple_leading(
+    *, bundle: tuple[FloatND, FloatND], utility: FloatND, CE: FloatND
+) -> FloatND:
+    return utility + bundle[0] * CE
+
+
+def _structured_discounted_tuple_trailing(
+    *, utility: FloatND, CE: FloatND, bundle: tuple[FloatND, FloatND]
+) -> FloatND:
+    return utility + bundle[0] * CE
+
+
+def _structured_discounted_mapping_leading(
+    *, bundle: frozendict[str, FloatND], utility: FloatND, CE: FloatND
+) -> FloatND:
+    return utility + bundle["first"] * CE
+
+
+def _structured_discounted_mapping_trailing(
+    *, utility: FloatND, CE: FloatND, bundle: frozendict[str, FloatND]
+) -> FloatND:
+    return utility + bundle["first"] * CE
+
+
+def _structured_aggregator_model(
+    *,
+    solver: GridSearch | FactoredGridSearch,
+    aggregator: (
+        Callable[..., FloatND]
+        | Phased[Callable[..., FloatND], Callable[..., FloatND]]
+        | Decoupled
+    ),
+    mapping: bool = False,
+    mixed: bool = False,
+    fee: bool = True,
+    taste_shocks: bool = False,
+) -> Model:
+    """Two actions have (utility, continuation) equal to (7, 11) and (8, 0)."""
+    grid = DiscreteGrid(category_class=_StructuredAggregatorChoice)
+    return Model(
+        n_periods=2,
+        regimes={
+            "source": Regime(
+                actions={"choice": grid},
+                state_transitions={"outcome": _structured_aggregator_outcome},
+                functions={
+                    "utility": _structured_aggregator_flow,
+                    "bundle": _structured_aggregator_mixed
+                    if mixed
+                    else (
+                        _structured_aggregator_mapping
+                        if mapping
+                        else _structured_aggregator_bundle
+                    ),
+                    **({"fee": _structured_aggregator_fee} if fee else {}),
+                },
+                koopmans_aggregator=aggregator,
+                taste_shocks=ExtremeValueTasteShocks() if taste_shocks else None,
+                solver=solver,
+            ),
+            "target": Regime(
+                states={"outcome": grid},
+                functions={"utility": _structured_aggregator_terminal},
+            ),
+        },
+        regime_id_class=_StructuredAggregatorRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "source"}),
+        edges={"source": {"target": Periods(values=(0,))}},
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+    )
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+@pytest.mark.parametrize("mapping", [False, True], ids=["tuple", "mapping"])
+@pytest.mark.parametrize("leading", [False, True])
+def test_structured_aggregator_arguments_keep_their_named_roles(
+    *, solver: GridSearch | FactoredGridSearch, mapping: bool, leading: bool
+) -> None:
+    """The declared values 5 + 2 * [7, 8] select the second action, worth 21."""
+    if mapping:
+        aggregator = (
+            _structured_generic_mapping_leading
+            if leading
+            else _structured_generic_mapping_trailing
+        )
+    else:
+        aggregator = (
+            _structured_generic_leading if leading else _structured_generic_trailing
+        )
+    model = _structured_aggregator_model(
+        solver=solver,
+        aggregator=aggregator,
+        mapping=mapping,
+    )
+    values = _values(model=model, params={})[(0, "source")]
+    aaae(values, 21.0, decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+def test_structured_aggregator_preserves_each_leafs_dtype_and_shape(
+    *, solver: GridSearch | FactoredGridSearch
+) -> None:
+    """An integer selector reads a vector coefficient and gives values [26, 29]."""
+    model = _structured_aggregator_model(
+        solver=solver, aggregator=_structured_generic_mixed, mixed=True
+    )
+    values = _values(model=model, params={})[(0, "source")]
+    aaae(values, 29.0, decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+@pytest.mark.parametrize("phased", [False, True])
+def test_decoupled_structured_objective_chooses_by_its_declared_body(
+    *, solver: GridSearch | FactoredGridSearch, phased: bool
+) -> None:
+    """Objectives [19, 21] choose the second action and read its stored value 8."""
+    objective = (
+        Phased(solve=_structured_generic_leading, simulate=_structured_generic_trailing)
+        if phased
+        else _structured_generic_leading
+    )
+    model = _structured_aggregator_model(
+        solver=solver,
+        aggregator=Decoupled(objective=objective, value=_structured_undiscounted),
+    )
+    values = _values(model=model, params={})[(0, "source")]
+    aaae(values, 8.0, decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+@pytest.mark.parametrize("mapping", [False, True], ids=["tuple", "mapping"])
+@pytest.mark.parametrize("leading", [False, True])
+def test_structured_discounted_sum_keeps_its_taste_shock_support(
+    *, solver: GridSearch | FactoredGridSearch, mapping: bool, leading: bool
+) -> None:
+    """A structured coefficient gives action values [29, 8] before EV1 reduction."""
+    if mapping:
+        aggregator = (
+            _structured_discounted_mapping_leading
+            if leading
+            else _structured_discounted_mapping_trailing
+        )
+    else:
+        aggregator = (
+            _structured_discounted_tuple_leading
+            if leading
+            else _structured_discounted_tuple_trailing
+        )
+    model = _structured_aggregator_model(
+        solver=solver,
+        aggregator=aggregator,
+        mapping=mapping,
+        fee=False,
+        taste_shocks=True,
+    )
+    scale = 4.0
+    values = _values(
+        model=model, params={"source": {"taste_shocks": {"scale": scale}}}
+    )[(0, "source")]
+    expected = 29.0 + scale * math.log1p(math.exp((8.0 - 29.0) / scale))
+    aaae(values, expected, decimal=DECIMAL_PRECISION)
+
+
+def _discounted(
+    *, bundle: ArgumentTree, fee: FloatND, utility: FloatND, CE: FloatND
+) -> FloatND:
+    del fee
+    leaves = jax.tree.leaves(bundle)
+    coefficient = leaves[0] if leaves else jnp.asarray(2.0)
+    return utility + coefficient * CE
+
+
+def _generic(
+    *, bundle: ArgumentTree, fee: FloatND, utility: FloatND, CE: FloatND
+) -> FloatND:
+    del CE
+    leaves = jax.tree.leaves(bundle)
+    coefficient = leaves[0] if leaves else jnp.asarray(2.0)
+    return fee + coefficient * utility
+
+
+@pytest.mark.parametrize(
+    "signature", tuple(itertools.permutations(("bundle", "fee", "utility", "CE")))
+)
+@pytest.mark.parametrize("width", [0, 1, 2, 3])
+@pytest.mark.parametrize("mapping", [False, True])
+def test_discount_recognition_tracks_whole_argument_leaf_spans(
+    *, signature: tuple[ReferenceName, ...], width: int, mapping: bool
+) -> None:
+    values = tuple(jnp.asarray(i + 2.0) for i in range(width))
+    example = (
+        frozendict({f"leaf{i}": values[i] for i in range(width)}) if mapping else values
+    )
+    leaves, treedef = jax.tree.flatten(example)
+    shape = facts.NodeShape(
+        treedef=treedef,
+        leaves=tuple(
+            jax.ShapeDtypeStruct(value.shape, value.dtype) for value in leaves
+        ),
+    )
+    dtypes = frozendict(
+        {
+            name: shape if name == "bundle" else jnp.result_type(float)
+            for name in signature
+        }
+    )
+    for function, expected in ((_discounted, True), (_generic, False)):
+        aggregator: Bound[ArgumentTree] = Bound(
+            fn=function,
+            name="koopmans_aggregator",
+            consts=frozendict(),
+            runtime=frozendict(),
+            free=signature,
+        )
+        assert (
+            is_discounted_sum(
+                aggregator=aggregator, dtypes=dtypes, params=Params(flat=frozendict())
+            )
+            is expected
+        )
+
+
+type Bundle = tuple[IntND, FloatND] | frozendict[str, ValueND]
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _Bundle:
+    mapping: bool
+
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        return (("source", "shift"),)
+
+    def __call__(
+        self, *, values: VarValues, period: Period, params: Params
+    ) -> ArgumentTree:
+        del period
+        point = values.get("state", jnp.asarray(0, jnp.int32))
+        selector = jnp.asarray(point % 2, jnp.int32)
+        shift = cast("FloatND", params.get(regime="source", key="shift"))
+        weights = jnp.asarray([2.0, 3.0]) + point + shift
+        return (
+            frozendict({"selector": selector, "weights": weights})
+            if self.mapping
+            else (selector, weights)
+        )
+
+
+def _use_bundle(*, utility: FloatND, CE: FloatND, bundle: Bundle) -> FloatND:
+    if isinstance(bundle, tuple):
+        selector, weights = bundle
+    else:
+        selector, weights = bundle["selector"], bundle["weights"]
+    assert selector.dtype == jnp.int32
+    assert selector.shape == ()
+    assert weights.shape == (2,)
+    return weights[selector] * utility + CE**2
+
+
+def _params(*, shift: float) -> Params:
+    return Params(
+        flat=frozendict({"source": frozendict({"shift": jnp.asarray(shift)})})
+    )
+
+
+def _argument_ir(
+    *, mapping: bool, n_points: int, scope: tuple[VarName, ...]
+) -> tuple[BellmanIR, tuple[Step, ...]]:
+    function = _Bundle(mapping=mapping)
+    example = function(values=frozendict(), period=0, params=_params(shift=0.0))
+    leaves, treedef = jax.tree.flatten(example)
+    factors = tuple(
+        Factor(
+            id=f"k{i}",
+            kind="agg_arg",
+            source=f"bundle[{i}]",
+            scope=scope,
+            fn=ArgumentLeaf(function=function, index=i),
+            output=jax.ShapeDtypeStruct(value.shape, value.dtype),
+        )
+        for i, value in enumerate(leaves)
+    )
+    aggregator = Bound(
+        fn=_use_bundle,
+        name="koopmans_aggregator",
+        consts=frozendict(),
+        runtime=frozendict(),
+        free=("utility", "CE", "bundle"),
+    )
+    ir = BellmanIR(
+        regime="source",
+        periods=(0,),
+        vars=frozendict(
+            {
+                "state": Var(
+                    name="state",
+                    kind="state",
+                    discrete=True,
+                    values=read_only_grid(np.arange(n_points, dtype=np.int32)),
+                )
+            }
+        ),
+        factors=factors,
+        states=scope,
+        actions=(),
+        axis_order=scope,
+        target_order=(),
+        blocks=frozendict(),
+        aggregator=Aggregator(
+            fns=(aggregator,),
+            args=(
+                AggregatorArgument(
+                    name="bundle",
+                    factors=tuple(f.id for f in factors),
+                    treedef=treedef,
+                ),
+            ),
+        ),
+    )
+    return ir, tuple(
+        Step(id=f.id, kind="build", inputs=(), axes=scope, detail=f) for f in factors
+    )
+
+
+def _context(*, ir: BellmanIR, grids: env.Grids, params: Params) -> EvalContext:
+    return EvalContext(
+        ir=ir,
+        order=ir.axis_order,
+        grids=grids,
+        blocks=frozendict(),
+        period=0,
+        v_next=frozendict(),
+        schedule=Schedule(),
+        params=params,
+    )
+
+
+@pytest.mark.parametrize("mapping", [False, True])
+@pytest.mark.parametrize("scope", [(), ("state",)])
+@pytest.mark.parametrize("chunked", [False, True])
+def test_generic_argument_leaves_preserve_dtype_shape_and_runtime_parameters(
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    mapping: bool,
+    scope: tuple[VarName, ...],
+    chunked: bool,
+) -> None:
+    if chunked:
+        monkeypatch.setattr(env, "EVAL_CHUNK", 4)
+        monkeypatch.setattr(build, "EVAL_CHUNK", 4)
+    ir, steps = _argument_ir(mapping=mapping, n_points=6, scope=scope)
+    grid = jnp.arange(6, dtype=jnp.int32)
+    for shift in (0.0, 5.0):
+        ctx = _context(
+            ir=ir, grids=frozendict({"state": grid}), params=_params(shift=shift)
+        )
+        built = frozendict(
+            {
+                step.id: build.PRIMITIVE.impl(ctx=ctx, step=step, env=frozendict())
+                for step in steps
+            }
+        )
+        for step in steps:
+            table = env.as_table(built[step.id])
+            factor = step.factor
+            assert factor is not None
+            assert factor.fn is not None
+            output = cast("jax.ShapeDtypeStruct", factor.output)
+            values = env.value_of(table)
+            assert values.dtype == output.dtype
+            assert values.shape == ((6,) if scope else ()) + output.shape
+            assert (
+                build.PRIMITIVE.table_bytes(ir=ir, step=step)
+                == values.size * values.dtype.itemsize
+            )
+            assert factor.fn.addresses == (("source", "shift"),)
+        point = grid if scope else jnp.asarray(0, jnp.int32)
+        inputs = built | frozendict(
+            {
+                "u": tables.Table(jnp.asarray(7.0) + point, scope),
+                "ce": tables.Table(jnp.full(point.shape, 11.0), scope),
+            }
+        )
+        step = Step(
+            id="w",
+            kind="koopmans",
+            inputs=("u", "ce", *(s.id for s in steps)),
+            axes=scope,
+            detail=Koopmans(
+                utility=("u",),
+                continuation="ce",
+                args=frozendict({"bundle": tuple(s.id for s in steps)}),
+            ),
+        )
+        result = env.value_of(
+            env.as_table(koopmans.PRIMITIVE.impl(ctx=ctx, step=step, env=inputs))
+        )
+        expected = (2.0 + point + shift + point % 2) * (7.0 + point) + 121.0
+        np.testing.assert_array_equal(result, expected)
+        if scope:
+            sliced = frozendict(
+                {
+                    key: env.slice_table(
+                        obj=value, blocks=frozendict({"state": (2, 2)})
+                    )
+                    for key, value in inputs.items()
+                }
+            )
+            sliced_result = env.value_of(
+                env.as_table(koopmans.PRIMITIVE.impl(ctx=ctx, step=step, env=sliced))
+            )
+            np.testing.assert_array_equal(sliced_result, expected[2:4])
+
+
+def _use_nested_bundle(
+    *, utility: FloatND, CE: FloatND, bundle: ArgumentTree
+) -> FloatND:
+    assert isinstance(bundle, tuple)
+    assert len(bundle) == 2
+    assert bundle[0] == ()
+    assert isinstance(bundle[1], frozendict)
+    assert isinstance(bundle[1]["payload"], tuple)
+    leaves = jax.tree.leaves(bundle)
+    return utility**2 + CE + (leaves[0] if leaves else 0.0)
+
+
+@pytest.mark.parametrize("width", [0, 1])
+@pytest.mark.parametrize("scope", [(), ("state",)])
+def test_generic_aggregation_restores_empty_and_single_leaf_nested_containers(
+    *, width: int, scope: tuple[VarName, ...]
+) -> None:
+    example = ((), frozendict({"payload": (jnp.asarray(3.0),) if width else ()}))
+    leaves, treedef = jax.tree.flatten(example)
+    ir, _ = _argument_ir(mapping=False, n_points=3, scope=scope)
+    ids = tuple(f"k{i}" for i in range(len(leaves)))
+    ir = dataclasses.replace(
+        ir,
+        factors=(),
+        aggregator=Aggregator(
+            fns=(
+                Bound(
+                    fn=_use_nested_bundle,
+                    name="koopmans_aggregator",
+                    consts=frozendict(),
+                    runtime=frozendict(),
+                    free=("utility", "CE", "bundle"),
+                ),
+            ),
+            args=(AggregatorArgument(name="bundle", factors=ids, treedef=treedef),),
+        ),
+    )
+    point = jnp.arange(3, dtype=float) if scope else jnp.asarray(0.0)
+    inputs = frozendict(
+        {
+            "u": tables.Table(7.0 + point, scope),
+            "ce": tables.Table(jnp.full(point.shape, 11.0), scope),
+            **{key: tables.Table(jnp.full(point.shape, 3.0), scope) for key in ids},
+        }
+    )
+    step = Step(
+        id="w",
+        kind="koopmans",
+        inputs=("u", "ce", *ids),
+        axes=scope,
+        detail=Koopmans(
+            utility=("u",), continuation="ce", args=frozendict({"bundle": ids})
+        ),
+    )
+    ctx = _context(ir=ir, grids=frozendict({"state": point}), params=_params(shift=0.0))
+    actual = env.value_of(
+        env.as_table(koopmans.PRIMITIVE.impl(ctx=ctx, step=step, env=inputs))
+    )
+    np.testing.assert_array_equal(actual, (7.0 + point) ** 2 + 11.0 + 3.0 * width)
+
+
+@pytest.mark.parametrize("event_width", [1, 10_000])
+@pytest.mark.parametrize("dtype", ["int32", "float32"])
+def test_argument_memory_accounts_event_axes_without_changing_chunk_threshold(
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    event_width: int,
+    dtype: Literal["int32", "float32"],
+) -> None:
+    monkeypatch.setattr(build, "EVAL_CHUNK", 4)
+    for points in (3, 5):
+        ir, _ = _argument_ir(mapping=False, n_points=points, scope=("state",))
+        factor = Factor(
+            id="arg",
+            kind="agg_arg",
+            source="arg",
+            scope=("state",),
+            output=jax.ShapeDtypeStruct((event_width,), dtype),
+        )
+        step = Step(id="arg", kind="build", inputs=(), axes=("state",), detail=factor)
+        cell_bytes = event_width * np.dtype(dtype).itemsize
+        assert build.PRIMITIVE.table_bytes(ir=ir, step=step) == points * cell_bytes
+        expected_temp = 2 * points * cell_bytes if points == 3 else 8 * cell_bytes + 100
+        assert (
+            build.PRIMITIVE.temp_bytes(ir=ir, step=step, inputs=(), workspace=100)
+            == expected_temp
+        )

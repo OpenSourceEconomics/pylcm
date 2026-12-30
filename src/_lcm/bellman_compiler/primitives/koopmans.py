@@ -1,9 +1,9 @@
 """koopmans: a Koopmans aggregator of the utility and the continuation.
 
 `W(utility, CE, ...)` over the step's axes, its other arguments read from tables the
-plan built. The aggregator is called with one cell's scalars, as under GridSearch. A
-regime that chooses with one aggregator and stores another evaluates both, on the
-`PROFILE` axis.
+plan built. Each cell has scalar utility and continuation; other arguments retain
+their original pytree containers, leaf dtypes and event shapes. A regime that chooses
+with one aggregator and stores another evaluates both, on the `PROFILE` axis.
 """
 
 from typing import cast
@@ -32,11 +32,15 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
         raise TypeError(msg)
     inputs = frozendict(
         {
-            "utility": tb.add(
+            ("utility", 0): tb.add(
                 tables=tuple(as_table(env[i]) for i in detail.utility), order=ctx.order
             ),
-            "CE": as_table(env[detail.continuation]),
-            **{name: as_table(env[ref]) for name, ref in detail.args.items()},
+            ("CE", 0): as_table(env[detail.continuation]),
+            **{
+                (argument.name, i): as_table(env[ref])
+                for argument in aggregator.args
+                for i, ref in enumerate(detail.args[argument.name])
+            },
         }
     )
     axes = tuple(a for a in step.axes if a != PROFILE)
@@ -46,14 +50,30 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
         for fn in aggregator.fns
     )
 
-    def cell(values: frozendict[ReferenceName, ValueND]) -> ValueND:
+    def cell(values: frozendict[tuple[ReferenceName, int], ValueND]) -> ValueND:
         """Return each aggregator's value at one cell; the one's alone if one."""
+        arguments = frozendict(
+            {
+                "utility": values[("utility", 0)],
+                "CE": values[("CE", 0)],
+                **{
+                    argument.name: jax.tree.unflatten(
+                        argument.treedef,
+                        tuple(
+                            values[(argument.name, i)]
+                            for i in range(len(argument.factors))
+                        ),
+                    )
+                    for argument in aggregator.args
+                },
+            }
+        )
         out = tuple(
             cast(
                 "ValueND",
                 fn(
                     ctx.params,
-                    **{name: value for name, value in values.items() if name in read},
+                    **{name: arguments[name] for name in arguments if name in read},
                 ),
             )
             for fn, read in zip(aggregator.fns, reads, strict=True)
