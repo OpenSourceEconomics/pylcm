@@ -20,11 +20,12 @@ from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable
 
+import jax
 import numpy as np
 
 from _lcm.bellman_compiler.ir.algebra import EXPECTATION, MAX_PLUS, Semiring
 from _lcm.bellman_compiler.ir.facts import Facts
-from _lcm.bellman_compiler.ir.params import ParamAddress, Params
+from _lcm.bellman_compiler.ir.params import ParamAddress, Parametrized, Params
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.typing import (
     ArgumentTree,
@@ -45,11 +46,16 @@ type VarName = str
 # A factor's id within its IR (`u0`, `c1`, `w2`, `v0`, ...).
 type FactorId = str
 
-type VarKind = Literal["state", "action", "draw", "member"]
+type VarKind = Literal["state", "action", "draw", "member", "profile"]
 
 # The members axis of a regime with several members: every value-carrying table has
 # it, trailing like pylcm's value arrays, and no step reduces it.
 MEMBER: VarName = "member~"
+
+# The axis of a regime that chooses with one aggregator and stores another
+# (`Decoupled`): slot 0 is the objective, slot 1 the stored value. The max steps carry
+# it, and the final step keeps the stored value only.
+PROFILE: VarName = "profile~"
 
 
 def carries_member_axis(members: tuple[str, ...]) -> bool:
@@ -233,27 +239,27 @@ class Factor:
     Applied as `w + d * (w - neighbour)`, when the process asks for it in the solve.
     """
 
+    cell: tuple[jax.ShapeDtypeStruct, ...] = ()
+    """For an aggregator's argument: the shape and dtype of each of its leaves at one
+    point. The argument may be a tuple or a mapping."""
+
     @property
     def full_scope(self) -> tuple[VarName, ...]:
         """Return the scope, then the draw a weight returns probabilities over."""
         return self.scope + ((self.out_var,) if self.out_var else ())
 
 
-type AggregatorArgument = (
-    tuple[Literal["param"], tuple[RegimeName, QualifiedName]]
-    | tuple[Literal["factor"], FactorId]
-)
-
-
 @dataclass(frozen=True)
 class Aggregator:
-    """A nonlinear Koopmans aggregator `W(utility, CE, args)` (Epstein-Zin's CES)."""
+    """A Koopmans aggregator `W(utility, CE, args)` that is not a discounted sum."""
 
-    fn: Callable[..., ValueND]
-    """The aggregator."""
+    fns: tuple[Parametrized, ...]
+    """The aggregator with its parameters bound; of a decoupled regime, the
+    objective and then the stored value."""
 
-    args: frozendict[ParameterName, AggregatorArgument]
-    """Every argument besides utility and CE: a parameter or a factor."""
+    args: tuple[tuple[ParameterName, FactorId], ...]
+    """The factor of every other argument: a regime function, a state, an action,
+    the age or the period."""
 
 
 @dataclass(frozen=True)
@@ -363,7 +369,11 @@ class BellmanIR:
     """Current-period draws, summed outside every action."""
 
     aggregator: Aggregator | None = None
-    """A nonlinear Koopmans aggregator; None for `utility + discount * CE`."""
+    """The Koopmans aggregator; None for `utility + discount * CE`."""
+
+    decoupled: bool = False
+    """Whether one aggregator chooses the actions and another is stored (the
+    `PROFILE` axis)."""
 
     lottery: Lottery | None = None
     """A nonlinear certainty equivalent; None for expectations."""

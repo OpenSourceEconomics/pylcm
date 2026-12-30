@@ -6,13 +6,20 @@ table a rule receives.
 """
 
 import math
+from collections.abc import Callable
+from typing import cast
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from jaxtyping import Int
 
-from _lcm.bellman_compiler.ir.graph import FactorFunction, Period, VarName
+from _lcm.bellman_compiler.ir.graph import (
+    FactorFunction,
+    Period,
+    VarName,
+    VarValues,
+)
 from _lcm.bellman_compiler.ir.params import Params
 from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, StepId
 from _lcm.bellman_compiler.primitives import tables as tb
@@ -20,8 +27,9 @@ from _lcm.typing import ArgumentTree
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import FloatND, ReferenceName, RegimeName, ScalarInt, ValueND
 
-# What a step leaves behind: a table, an expectation table or weights.
-type EnvTable = tb.Table | tb.ETable | tb.Weight
+# What a step leaves behind: a table, an expectation table, weights or an aggregator's
+# argument.
+type EnvTable = tb.Table | tb.ETable | tb.Weight | tb.Cells
 
 # The tables a step reads, by step id: its inputs' tables (`Step.inputs`).
 type Env = frozendict[StepId, EnvTable]
@@ -49,39 +57,70 @@ def evaluate(
     period: Period,
     params: Params,
 ) -> ValueND:
-    """Return `fn` at every point of the product of `scope`'s grids.
+    """Return the array `fn` gives at every point of the product of `scope`'s grids."""
+
+    def at(values: VarValues) -> ValueND:
+        return jnp.asarray(fn(values=values, period=period, params=params))
+
+    return cast("ValueND", _over_scope(at=at, scope=scope, grids=grids))
+
+
+def evaluate_cells(
+    *,
+    fn: FactorFunction,
+    scope: tuple[VarName, ...],
+    grids: Grids,
+    period: Period,
+    params: Params,
+) -> tb.Cells:
+    """Return the tuple or mapping `fn` gives at every point of `scope`'s grids.
+
+    One evaluation of `fn` per point fills every leaf.
+    """
+
+    def at(values: VarValues) -> ArgumentTree:
+        return jax.tree.map(
+            jnp.asarray, fn(values=values, period=period, params=params)
+        )
+
+    return tb.Cells(_over_scope(at=at, scope=scope, grids=grids), scope)
+
+
+def _over_scope(
+    *,
+    at: Callable[[VarValues], ArgumentTree],
+    scope: tuple[VarName, ...],
+    grids: Grids,
+) -> ArgumentTree:
+    """Return `at` at every point of the product of `scope`'s grids, leaf by leaf.
 
     Up to `EVAL_CHUNK` points: one vmap over a meshgrid. Beyond it, blocks of
     `EVAL_CHUNK` points in a `lax.map`, each point's inputs read from the grids at its
     unravelled flat index: no meshgrid of the inputs and no full-size intermediate of
-    `fn`'s body is materialized, only the output (which the planner charges).
+    the body is materialized, only the output (which the planner charges).
     """
     if not scope:
-        return jnp.asarray(fn(values=frozendict(), period=period, params=params))
-    f = jax.vmap(
-        lambda *xs: jnp.asarray(
-            fn(
-                values=frozendict(zip(scope, xs, strict=True)),
-                period=period,
-                params=params,
-            )
-        )
-    )
+        return at(frozendict())
+    f = jax.vmap(lambda *xs: at(frozendict(zip(scope, xs, strict=True))))
     sizes = tuple(int(grids[v].shape[0]) for v in scope)
     n = math.prod(sizes)
     if n <= EVAL_CHUNK:
         mesh = jnp.meshgrid(*[grids[v] for v in scope], indexing="ij")
         out = f(*[m.ravel() for m in mesh])
-        return out.reshape(sizes + out.shape[1:])
+        return jax.tree.map(lambda x: x.reshape(sizes + x.shape[1:]), out)
     n_blocks = -(-n // EVAL_CHUNK)
 
-    def block(b: ScalarInt) -> ValueND:
+    def block(b: ScalarInt) -> ArgumentTree:
         idx = block_coordinates(block=b, sizes=sizes)
         return f(*[jnp.asarray(grids[v])[i] for v, i in zip(scope, idx, strict=True)])
 
     out = jax.lax.map(block, jnp.arange(n_blocks, dtype=jnp.int32))
-    out = out.reshape((n_blocks * EVAL_CHUNK, *out.shape[2:]))[:n]
-    return out.reshape(sizes + out.shape[1:])
+    return jax.tree.map(
+        lambda x: x.reshape((n_blocks * EVAL_CHUNK, *x.shape[2:]))[:n].reshape(
+            sizes + x.shape[2:]
+        ),
+        out,
+    )
 
 
 def block_coordinates(
@@ -140,6 +179,10 @@ def slice_table(*, obj: EnvTable, blocks: Blocks) -> EnvTable:
             obj.axes,
             None if obj.feas is None else cut(arr=obj.feas, axes=obj.axes),
         )
+    if isinstance(obj, tb.Cells):
+        return tb.Cells(
+            jax.tree.map(lambda x: cut(arr=x, axes=obj.axes), obj.value), obj.axes
+        )
     if isinstance(obj, tb.ETable):
         return tb.ETable(
             cut(arr=obj.val, axes=obj.axes),
@@ -169,6 +212,13 @@ def slice_table(*, obj: EnvTable, blocks: Blocks) -> EnvTable:
 def as_table(obj: EnvTable) -> tb.Table:
     if not isinstance(obj, tb.Table):
         msg = f"expected a table, got {type(obj).__name__}"
+        raise TypeError(msg)
+    return obj
+
+
+def as_cells(obj: EnvTable) -> tb.Cells:
+    if not isinstance(obj, tb.Cells):
+        msg = f"expected an aggregator's argument, got {type(obj).__name__}"
         raise TypeError(msg)
     return obj
 

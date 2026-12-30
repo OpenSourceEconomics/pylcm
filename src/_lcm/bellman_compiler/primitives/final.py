@@ -1,12 +1,13 @@
 """final: add the remaining terms; infeasible cells become -inf.
 
 The value is broadcast over its axes and any axes the plan keeps (`BellmanIR.keep`),
-with its feasibility mask.
+with its feasibility mask. A regime that chooses with one aggregator and stores another
+keeps the stored value (`tables.stored_value`).
 """
 
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler.ir.graph import BellmanIR, VarName
+from _lcm.bellman_compiler.ir.graph import PROFILE, BellmanIR, VarName
 from _lcm.bellman_compiler.ir.steps import Step
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import Env, EnvTable, as_table
@@ -28,6 +29,8 @@ def _added(*, ctx: EvalContext, step: Step, env: Env) -> tb.Table:
 
 def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     t = _added(ctx=ctx, step=step, env=env)
+    if PROFILE in t.axes:
+        t = tb.stored_value(t=t, profile=PROFILE)
     shape = tuple(ctx.grids[a].shape[0] for a in step.axes)
     return tb.Table(
         jnp.broadcast_to(

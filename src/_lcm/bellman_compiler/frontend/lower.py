@@ -15,7 +15,6 @@ bodies, the lottery feeds) is the frozen `FrontEnd`, whose methods the rules and
 solver call later through the IR's hooks.
 """
 
-from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import jax
@@ -24,6 +23,13 @@ import numpy as np
 from dags import get_free_arguments
 from numpy.typing import DTypeLike
 
+from _lcm.bellman_compiler.frontend.aggregators import (
+    Argument,
+    Weight,
+    arguments,
+    bound,
+    is_discounted_sum,
+)
 from _lcm.bellman_compiler.frontend.binding import (
     Bound,
     Pick,
@@ -40,20 +46,14 @@ from _lcm.bellman_compiler.frontend.functions import (
     Composed,
     ComposedInputs,
     Feed,
-    LinkedDiscount,
-    MemberUtilities,
     OuterWeight,
     Realiser,
-    RuntimeParameter,
+    Stacked,
     StateNode,
     SupportNode,
     TargetCoordinate,
 )
-from _lcm.bellman_compiler.frontend.support import (
-    aggregation,
-    linking_aggregator,
-    unsupported,
-)
+from _lcm.bellman_compiler.frontend.support import aggregation, unsupported
 from _lcm.bellman_compiler.ir.algebra import MAX_PLUS, Semiring, log_sum_exp_param
 from _lcm.bellman_compiler.ir.facts import (
     Facts,
@@ -64,8 +64,8 @@ from _lcm.bellman_compiler.ir.facts import (
 )
 from _lcm.bellman_compiler.ir.graph import (
     MEMBER,
+    PROFILE,
     Aggregator,
-    AggregatorArgument,
     BellmanIR,
     EdgeExtension,
     Factor,
@@ -76,6 +76,7 @@ from _lcm.bellman_compiler.ir.graph import (
     Lottery,
     LoweringHooks,
     Var,
+    VarKind,
     VarName,
     carries_member_axis,
     read_only_grid,
@@ -88,11 +89,11 @@ from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.regime_building.collective import build_pareto_weights, member_name
 from _lcm.solution.contract import one_member_utility_name
 from _lcm.typing import ReferenceName
+from _lcm.utils.containers import unique_in_order
 from lcm.grids import (
     IrregSpacedGrid,
 )
 from lcm.typing import (
-    FloatND,
     FunctionName,
     ParameterName,
     RegimeName,
@@ -470,8 +471,7 @@ def _lower(
             declared_scopes=ir.declared_scopes | {"o0": ws},
             outer=(CURRENT_DRAW,),
         )
-    agg, ce = (None, None) if ctx.terminal else aggregation(ctx)
-    _check_aggregation(ctx=ctx, targets=targets, agg=agg)
+    combination = _aggregation_of(front=front, targets=targets)
     if ctx.terminal or not targets:
         if not ctx.terminal:
             ir = replace(
@@ -482,10 +482,7 @@ def _lower(
                 ),
             )
         return replace(ir, hooks=front.hooks(utility=util))
-    if agg is not None:
-        ir = _aggregator(front=front, ir=ir, agg=agg, ce=ce)
-    else:
-        ir = _discount(front=front, ir=ir)
+    front, ir = _aggregated(front=front, ir=ir, combination=combination)
     for target in targets:
         front, ir = _target_block(
             front=front, ir=ir, target=target, split_reads=split_reads
@@ -684,19 +681,28 @@ def _members(
     # pylcm refuses negative and all-zero weights when the regime is declared
     computed = weights.compute()
     return replace(
-        ir,
+        _with_axis(ir=ir, axis=MEMBER, kind="member", entries=members),
         members=members,
         pareto=tuple(float(computed[m]) for m in members),
-        axis_order=(*ir.axis_order, MEMBER),
+    )
+
+
+def _with_axis(
+    *, ir: BellmanIR, axis: VarName, kind: VarKind, entries: tuple[str, ...]
+) -> BellmanIR:
+    """Return the IR with an axis of named entries that no step sums or maximizes."""
+    return replace(
+        ir,
+        axis_order=(*ir.axis_order, axis),
         vars=ir.vars
         | frozendict(
             {
-                MEMBER: Var(
-                    MEMBER,
-                    "member",
-                    read_only_grid(np.arange(len(members))),
+                axis: Var(
+                    axis,
+                    kind,
+                    read_only_grid(np.arange(len(entries))),
                     discrete=True,
-                    law="members " + ", ".join(members),
+                    law=f"{kind}s " + ", ".join(entries),
                 )
             }
         ),
@@ -706,18 +712,32 @@ def _members(
 def _member_utilities(*, front: FrontEnd, ir: BellmanIR) -> BellmanIR:
     """Add the members' utilities as one term over the member axis."""
     names = tuple(member_name(base="utility", member=m) for m in ir.members)
-    scope: set[VarName] = {MEMBER}
-    declared: set[VarName] = {MEMBER}
+    return _stacked(front=front, ir=ir, fid="u0", kind="term", names=names, axis=MEMBER)
+
+
+def _stacked(
+    *,
+    front: FrontEnd,
+    ir: BellmanIR,
+    fid: str,
+    kind: FactorKind,
+    names: tuple[FunctionName, ...],
+    axis: VarName,
+) -> BellmanIR:
+    """Add one factor holding a function per entry of an axis."""
+    scope: set[VarName] = {axis}
+    declared: set[VarName] = {axis}
     for name in names:
         scope |= set(front.scope(name=name))
         declared |= set(front.declared(name=name))
     factor = Factor(
-        id="u0",
-        kind="term",
+        id=fid,
+        kind=kind,
         source=" | ".join(names),
-        scope=(*front.full, MEMBER),
-        fn=MemberUtilities(
-            utilities=tuple(front.compose(vars=ir.vars, target=n) for n in names)
+        scope=(*front.full, axis),
+        fn=Stacked(
+            functions=tuple(front.compose(vars=ir.vars, target=n) for n in names),
+            axis=axis,
         ),
         facts=tuple(f for n in names for f in front.bodies[n].describe()),
         bodies=names,
@@ -725,8 +745,8 @@ def _member_utilities(*, front: FrontEnd, ir: BellmanIR) -> BellmanIR:
     return replace(
         ir,
         factors=(*ir.factors, factor),
-        exact_scopes=ir.exact_scopes | {"u0": ir.order(frozenset(scope))},
-        declared_scopes=ir.declared_scopes | {"u0": ir.order(frozenset(declared))},
+        exact_scopes=ir.exact_scopes | {fid: ir.order(frozenset(scope))},
+        declared_scopes=ir.declared_scopes | {fid: ir.order(frozenset(declared))},
     )
 
 
@@ -743,6 +763,7 @@ def _add(
     out_var: VarName | None = None,
     extend: EdgeExtension | None = None,
     facts: bool = True,
+    cell: tuple[jax.ShapeDtypeStruct, ...] = (),
 ) -> BellmanIR:
     """Return the IR with a factor over the full scope, built from one function."""
     factor = Factor(
@@ -756,6 +777,7 @@ def _add(
         facts=tuple(front.bodies[name].describe()) if facts else (),
         bodies=(name,),
         extend=extend,
+        cell=cell,
     )
     return replace(
         ir,
@@ -766,14 +788,83 @@ def _add(
     )
 
 
-def _check_aggregation(
-    *,
-    ctx: ModelContext,
-    targets: tuple[RegimeName, ...],
-    agg: Callable[..., FloatND] | None,
-) -> None:
-    if agg is None:
-        return
+@dataclass(frozen=True, kw_only=True, eq=False)
+class _Aggregation:
+    """How a regime combines utility and continuation in the solve."""
+
+    aggregators: tuple[Bound, ...] = ()
+    """The aggregator, or the objective's and the stored value's; none in a terminal
+    regime."""
+
+    certainty_equivalent: CertaintyEquivalent | None = None
+    """The nonlinear certainty equivalent, if any."""
+
+    discounted: bool = True
+    """Whether every aggregator is `utility + weight * CE` of an expectation."""
+
+
+def _aggregation_of(
+    *, front: FrontEnd, targets: tuple[RegimeName, ...]
+) -> _Aggregation:
+    """Return the regime's aggregation; refuse one that is not lowered."""
+    ctx = front.ctx
+    if ctx.terminal:
+        return _Aggregation()
+    declared, ce = aggregation(ctx)
+    aggregators = tuple(
+        bound(aggregator=agg, ctx=ctx, functions=frozenset(front.funcs))
+        for agg in declared
+    )
+    discounted = ce is None and all(
+        _is_discounted_sum(front=front, aggregator=agg) for agg in aggregators
+    )
+    if not discounted:
+        _check_aggregation(ctx=ctx, targets=targets)
+    return _Aggregation(
+        aggregators=aggregators, certainty_equivalent=ce, discounted=discounted
+    )
+
+
+def _aggregated(
+    *, front: FrontEnd, ir: BellmanIR, combination: _Aggregation
+) -> tuple[FrontEnd, BellmanIR]:
+    """Add the aggregation: the continuation's weight, or the aggregator itself."""
+    aggregators = combination.aggregators
+    if len(aggregators) > 1:
+        ir = replace(
+            _with_axis(
+                ir=ir, axis=PROFILE, kind="profile", entries=("objective", "value")
+            ),
+            decoupled=True,
+        )
+    if combination.discounted:
+        return _discount(front=front, ir=ir, aggregators=aggregators)
+    return _aggregator(
+        front=front,
+        ir=ir,
+        aggregators=aggregators,
+        ce=combination.certainty_equivalent,
+    )
+
+
+def _is_discounted_sum(*, front: FrontEnd, aggregator: Bound) -> bool:
+    """Return whether an aggregator is `utility + weight * CE`."""
+    return is_discounted_sum(
+        aggregator=aggregator,
+        dtypes=frozendict(
+            {
+                name: front.bodies[name].output
+                if name in front.bodies
+                else _dtype(ctx=front.ctx, name=name)
+                for name in arguments(aggregator)
+            }
+        ),
+        params=Params(flat=front.ctx.flat),
+    )
+
+
+def _check_aggregation(*, ctx: ModelContext, targets: tuple[RegimeName, ...]) -> None:
+    """Refuse what is not lowered with a nonlinear aggregator or CE."""
     regime = ctx.regime
     if carries_member_axis(ctx.user.members):
         msg = (
@@ -794,63 +885,87 @@ def _check_aggregation(
     # offers no split lowering for it
 
 
+def _extended(
+    *,
+    front: FrontEnd,
+    ir: BellmanIR,
+    functions: frozendict[FunctionName, Argument | Weight],
+) -> tuple[FrontEnd, BellmanIR]:
+    """Return the front end and the IR with more functions of the regime's DAG."""
+    bodies = frozendict(
+        {
+            name: analyze(
+                name=name,
+                fn=fn,
+                inputs=frozenset(front.bodies) | front.variables | front.fed,
+                dtypes=frozendict(
+                    {
+                        a: front.bodies[a].output
+                        if a in front.bodies
+                        else _dtype(ctx=front.ctx, name=a)
+                        for a in get_free_arguments(fn, return_immutables=True)
+                    }
+                ),
+                params=Params(flat=front.ctx.flat),
+            )
+            for name, fn in functions.items()
+        }
+    )
+    front = replace(front, funcs=front.funcs | functions, bodies=front.bodies | bodies)
+    return front, replace(ir, bodies=front.bodies)
+
+
 def _aggregator(
     *,
     front: FrontEnd,
     ir: BellmanIR,
-    agg: Callable[..., FloatND],
+    aggregators: tuple[Bound, ...],
     ce: CertaintyEquivalent | None,
-) -> BellmanIR:
-    """Add W(utility, CE, args).
-
-    Every argument besides utility, CE and the period is a regime function (a factor
-    over its scope) or a parameter, qualified under the aggregator's name as pylcm
-    processes it (`koopmans_aggregator__<arg>`).
-    """
-    ctx = front.ctx
-    regime = ctx.regime
-    args: dict[ParameterName, AggregatorArgument] = {}
-    names = tuple(
-        name
-        for name in get_free_arguments(agg, return_immutables=True)
-        if name not in {"utility", "CE", "period"}
+) -> tuple[FrontEnd, BellmanIR]:
+    """Add W(utility, CE, args), its arguments as factors over their scopes."""
+    names = unique_in_order(tuple(a for agg in aggregators for a in arguments(agg)))
+    # an argument no regime function computes: a state, an action, the age, the period
+    inputs = {name: f"W:{name}" for name in names if name not in front.funcs}
+    front, ir = _extended(
+        front=front,
+        ir=ir,
+        functions=frozendict({key: Argument(name) for name, key in inputs.items()}),
     )
-    for i, name in enumerate(names):
-        if name in front.funcs:
-            ir = _add(front=front, ir=ir, fid=f"k{i}", kind="agg_arg", name=name)
-            args[name] = ("factor", f"k{i}")
-            continue
-        key = next(
-            (
-                k
-                for k in (name, f"koopmans_aggregator__{name}")
-                if k in ctx.runtime_keys
+    args = tuple((name, f"k{i}") for i, name in enumerate(names))
+    for name, fid in args:
+        body = inputs.get(name, name)
+        output = front.bodies[body].output
+        ir = _add(
+            front=front,
+            ir=ir,
+            fid=fid,
+            kind="agg_arg",
+            name=body,
+            source=name,
+            cell=(
+                output.leaves
+                if isinstance(output, NodeShape)
+                else (jax.ShapeDtypeStruct((), output),)
             ),
-            None,
         )
-        if key is None:
-            msg = (
-                f"{regime}: aggregator argument {name!r} is neither a function "
-                "nor a parameter"
-            )
-            raise NotRepresentable(msg)
-        args[name] = ("param", (regime, key))
     lottery = (
         Lottery(
             ce=ce,
-            params=frozendict({a: (regime, k) for a, k in ce.flat_param_names.items()}),
+            params=frozendict(
+                {a: (front.ctx.regime, k) for a, k in ce.flat_param_names.items()}
+            ),
         )
         if ce is not None
         else ir.lottery
     )
-    return replace(
+    ir = replace(
         ir,
-        aggregator=Aggregator(fn=agg, args=frozendict(args)),
+        aggregator=Aggregator(fns=aggregators, args=args),
         lottery=lottery,
         notes=(
             *ir.notes,
-            f"W = {type(agg).__name__}(utility, CE"
-            + "".join(f", {a}" for a in args)
+            f"W = {_described(aggregators)}(utility, CE"
+            + "".join(f", {a}" for a in names)
             + ")"
             + (
                 f", CE = {type(ce).__name__} of the joint lottery"
@@ -859,56 +974,32 @@ def _aggregator(
             ),
         ),
     )
+    return front, ir
 
 
-def _discount(*, front: FrontEnd, ir: BellmanIR) -> BellmanIR:
-    """Add the discount factor, if the regime's aggregator has one."""
-    linking = linking_aggregator(front.ctx)
-    if linking is None:
-        return _declared_discount(front=front, ir=ir)
-    if "discount_factor" not in get_free_arguments(linking):
-        return ir
-    ir = _declared_discount(front=front, ir=ir)
-    *others, discount = ir.factors
-    if discount.fn is None:
-        msg = f"{front.ctx.regime}: the discount factor has no function"
-        raise NotRepresentable(msg)
-    linked = replace(discount, fn=LinkedDiscount(linking, discount.fn))
-    return replace(ir, factors=(*others, linked))
+def _described(aggregators: tuple[Bound, ...]) -> str:
+    """Name the aggregators for the notes: objective, then stored value."""
+    return " / ".join(
+        getattr(agg.fn, "__name__", type(agg.fn).__name__) for agg in aggregators
+    )
 
 
-def _declared_discount(*, front: FrontEnd, ir: BellmanIR) -> BellmanIR:
-    """Add the discount factor: a function, else the aggregator's parameter."""
-    disc = "discount_factor"
-    if disc in front.funcs:
-        return _add(front=front, ir=ir, fid="b0", kind="discount", name=disc)
-    ctx = front.ctx
-    keys = [
-        k
-        for k in ctx.runtime_keys
-        if k.endswith("__discount_factor")
-        and k.split("__")[0] in ("koopmans_aggregator", "H")
-    ]
-    if len(keys) != 1:
-        msg = (
-            f"{ctx.regime}: only W = utility + discount_factor * E[V'] is "
-            "supported (no discount_factor function or aggregator parameter found)"
-        )
-        raise NotRepresentable(msg)
-    return replace(
-        ir,
-        factors=(
-            *ir.factors,
-            Factor(
-                id="b0",
-                kind="discount",
-                source=keys[0],
-                scope=front.full,
-                fn=RuntimeParameter((ctx.regime, keys[0])),
-            ),
+def _discount(
+    *, front: FrontEnd, ir: BellmanIR, aggregators: tuple[Bound, ...]
+) -> tuple[FrontEnd, BellmanIR]:
+    """Add the weight of the continuation: one, or the objective's and the value's."""
+    names = ("W:weight",) if len(aggregators) == 1 else ("W:objective", "W:value")
+    front, ir = _extended(
+        front=front,
+        ir=ir,
+        functions=frozendict(
+            {name: Weight(agg) for name, agg in zip(names, aggregators, strict=True)}
         ),
-        exact_scopes=ir.exact_scopes | {"b0": ()},
-        declared_scopes=ir.declared_scopes | {"b0": ()},
+    )
+    if len(names) == 1:
+        return front, _add(front=front, ir=ir, fid="b0", kind="discount", name=names[0])
+    return front, _stacked(
+        front=front, ir=ir, fid="b0", kind="discount", names=names, axis=PROFILE
     )
 
 

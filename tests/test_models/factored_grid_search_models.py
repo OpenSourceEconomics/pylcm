@@ -489,6 +489,167 @@ def two_target_model() -> ModelAndParams:
     return model, psh.get_params(retirement_age=retirement_age)
 
 
+def _decoupled_divorce_params(*, married: Mapping[str, UserParamsNode]) -> UserParams:
+    """Every regime's aggregator parameters: pylcm takes a slot from all or none."""
+    interest = {"next_wealth": {"interest_rate": 0.03}}
+    weight = {"koopmans_aggregator": {"weight": 0.95}}
+    cost = {"utility_adjustment": {"divorce_cost": 0.1}}
+    return {
+        "couple": {
+            **interest,
+            **weight,
+            "utility_her": married,
+            "utility_him": married,
+            "composition_action": {"destinations": {"her": cost, "him": cost}},
+        },
+        "single_her": {
+            **interest,
+            "koopmans_aggregator": AGGREGATORS["decoupled"][1],
+        },
+        "single_him": {**interest, **weight},
+    }
+
+
+def aggregator_model(variant: str) -> ModelAndParams:
+    """The occupation choice with a Koopmans aggregator of the user's own.
+
+    `variant` is a key of `AGGREGATORS`: the regime's `koopmans_aggregator` and the
+    aggregator's parameters. The regime also has two functions an aggregator can read:
+    `patience`, a weight by the last occupation, and `tier`, an integer code.
+    """
+    aggregator, params = AGGREGATORS[variant]
+    model, _ = switching_cost_model()
+    alive = model.user_regimes["alive"]
+    alive = dataclasses.replace(
+        alive,
+        functions={**alive.functions, **AGGREGATOR_FUNCTIONS.get(variant, {})},
+        koopmans_aggregator=aggregator,
+    )
+    fixed = variant == "fixed_param"
+    given = {"koopmans_aggregator": params} if params else {}
+    model = _model(alive=alive, fixed_params={"alive": given} if fixed else None)
+    return model, {
+        "alive": {
+            "next_wealth": {"interest_rate": 0.03},
+            "switching_penalty": {"switching_cost": 0.3},
+            **({} if fixed else given),
+        }
+    }
+
+
+def aggregator_shock_model(variant: str) -> ModelAndParams:
+    """Current-period income shocks with an aggregator of `AGGREGATORS`."""
+    aggregator, params = AGGREGATORS[variant]
+    model, _ = shock_model("lognormal")
+    group, _ = _shock_groups()["lognormal"]
+    alive = dataclasses.replace(
+        model.user_regimes["alive"], koopmans_aggregator=aggregator
+    )
+    return _model(alive=alive, shocks={"risk": group}), {
+        "alive": {"koopmans_aggregator": params}
+    }
+
+
+def aggregator_taste_shock_model(variant: str) -> ModelAndParams:
+    """The taste-shock toy with an aggregator of `AGGREGATORS` and a second choice.
+
+    The colour only shifts utility, so the smoothed maximum over it is separate from
+    the one over work.
+    """
+    from tests.test_models import taste_shocks_toy as toy  # noqa: PLC0415
+
+    aggregator, aggregator_params = AGGREGATORS[variant]
+    model = Model(
+        edges={"alive": {"done": 40}},
+        regimes={
+            "alive": dataclasses.replace(
+                toy.alive,
+                action_order=(*toy.alive.action_order, "colour"),
+                actions={
+                    **toy.alive.actions,
+                    "colour": DiscreteGrid(category_class=Colour),
+                },
+                functions={"utility": _utility_work_colour},
+                koopmans_aggregator=aggregator,
+            ),
+            "done": toy.done,
+        },
+        ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
+        regime_id_class=toy.ToyRegimeId,
+        initial_nodes={40: "alive"},
+    )
+    return model, {
+        "alive": {
+            "taste_shocks": {"scale": 0.5},
+            "utility": {"kappa": toy.KAPPA},
+            "next_wealth": {"wage": toy.WAGE},
+            "koopmans_aggregator": aggregator_params,
+        }
+    }
+
+
+def aggregator_couple_model(variant: str) -> ModelAndParams:
+    """The couple, whose members share an aggregator of `AGGREGATORS`."""
+    aggregator, aggregator_params = AGGREGATORS[variant]
+    return couple_with(aggregator=aggregator), {
+        "couple": {
+            "next_wealth": {"interest_rate": 0.03},
+            "koopmans_aggregator": aggregator_params,
+        }
+    }
+
+
+def couple_with(
+    *,
+    aggregator: Callable[..., FloatND]
+    | lcm.Phased
+    | lcm.Decoupled
+    | Mapping[str, Callable[..., FloatND]],
+) -> Model:
+    """The couple's model with the couple's Koopmans aggregator declared."""
+    model, _ = couple_model(weights={"her": 0.6, "him": 0.4})
+    regimes = dict(model.user_regimes)
+    regimes["couple"] = dataclasses.replace(
+        regimes["couple"], koopmans_aggregator=aggregator
+    )
+    return Model(
+        regimes=regimes,
+        ages=AGES,
+        regime_id_class=CoupleRegimeId,
+        initial_nodes={AGES.exact_values[0]: "couple"},
+        edges={"couple": {"couple": (0, 1), "retired": (2,)}},
+    )
+
+
+def aggregator_certainty_equivalent_model(variant: str) -> ModelAndParams:
+    """An entropic certainty equivalent with an aggregator of `AGGREGATORS`."""
+    from lcm_examples import epstein_zin  # noqa: PLC0415
+
+    aggregator, aggregator_params = AGGREGATORS[variant]
+    model, params = certainty_equivalent_model("entropic")
+    regimes = dict(model.user_regimes)
+    regimes["alive"] = dataclasses.replace(
+        regimes["alive"], koopmans_aggregator=aggregator
+    )
+    model = Model(
+        regimes=regimes,
+        ages=AgeGrid(start=25, inclusive_stop=28, step="Y"),
+        regime_id_class=epstein_zin.EZRegimeId,
+        initial_nodes={25: "alive"},
+        edges={
+            "alive": Transition(
+                targets={"alive": (25, 26), "dead": (25, 26, 27)},
+                law=StochasticTransition(func=epstein_zin.next_regime),
+            )
+        },
+    )
+    alive = cast("Mapping[str, UserParamsNode]", params["alive"])
+    return model, {
+        **params,
+        "alive": {**alive, "koopmans_aggregator": aggregator_params},
+    }
+
+
 def couple_model(
     *,
     weights: Mapping[str, float | Callable[..., FloatND]] | None = None,
@@ -608,6 +769,7 @@ def divorce_variant_model(variant: str) -> ModelAndParams:
       name
     - `"age_bonus"` ⇒ her single utility adds an age-specialized bonus, so her problem
       differs between the couple's periods while the couple's own functions do not
+    - `"decoupled"` ⇒ her single regime chooses with one aggregator and stores another
     - `"free_divorce"` ⇒ divorce costs nothing, so in some cells a member's
       participation decides between the couple's actions
     - `"runtime_points"` ⇒ the couple's wealth grid takes its points from the
@@ -694,6 +856,14 @@ def _divorce_model(
                 ),
             },
         )
+    if single_her == "decoupled":
+        singles["single_her"] = dataclasses.replace(
+            singles["single_her"], koopmans_aggregator=AGGREGATORS["decoupled"][0]
+        )
+        singles["single_him"] = dataclasses.replace(
+            singles["single_him"], koopmans_aggregator=weighted
+        )
+        couple_regime = dataclasses.replace(couple_regime, koopmans_aggregator=weighted)
     model = Model(
         regimes={
             "couple": couple_regime,
@@ -724,6 +894,8 @@ def _divorce_model(
         ),
     )
     married = {"premium": -0.4}
+    if single_her == "decoupled":
+        return model, _decoupled_divorce_params(married=married)
     return model, {
         "discount_factor": 0.95,
         "couple": {
@@ -1834,6 +2006,181 @@ def staged_model(variant: str) -> ModelAndParams:
     if variant.endswith("entropic"):
         params = {**params, "theta": 1.5}
     return model, params
+
+
+def _utility_work_colour(
+    *,
+    consumption: ContinuousAction,
+    work: DiscreteAction,
+    colour: DiscreteAction,
+    kappa: float,
+) -> FloatND:
+    return jnp.log(consumption) - kappa * work + 0.2 * colour
+
+
+def weighted(*, utility: FloatND, CE: FloatND, weight: float) -> FloatND:
+    """The expected-utility aggregator, with the weight under another name."""
+    return utility + weight * CE
+
+
+def _present_biased(
+    *, utility: FloatND, CE: FloatND, beta: float, weight: float
+) -> FloatND:
+    return utility + beta * weight * CE
+
+
+def _undiscounted(*, utility: FloatND, CE: FloatND) -> FloatND:
+    return utility + CE
+
+
+def _weighted_by_function(
+    *, utility: FloatND, CE: FloatND, patience: FloatND
+) -> FloatND:
+    return CE * patience + utility
+
+
+def _weighted_by_age(
+    *, utility: FloatND, CE: FloatND, weight: float, age: FloatND, period: IntND
+) -> FloatND:
+    return utility + jnp.where(period > 0, weight, 1.0) * CE / (1.0 + 0.01 * age)
+
+
+def _weighted_by_state(
+    *, utility: FloatND, CE: FloatND, weights: FloatND, last_occupation: DiscreteState
+) -> FloatND:
+    return utility + weights[last_occupation] * CE
+
+
+def _weighted_by_action(
+    *, utility: FloatND, CE: FloatND, weights: FloatND, occupation: DiscreteAction
+) -> FloatND:
+    return utility + weights[occupation] * CE
+
+
+def curved(*, utility: FloatND, CE: FloatND, weight: float, rho: float) -> FloatND:
+    """A CES aggregator of the exponentials of its two terms."""
+    return (
+        jnp.log(
+            (1.0 - weight) * jnp.exp(rho * utility) + weight * jnp.exp(rho * CE / 4.0)
+        )
+        / rho
+    )
+
+
+def _floored(*, utility: FloatND, CE: FloatND, weight: float, floor: float) -> FloatND:
+    return jnp.maximum(utility, floor) + weight * CE
+
+
+def _curved_by_age_and_state(
+    *,
+    utility: FloatND,
+    CE: FloatND,
+    weights: FloatND,
+    last_occupation: DiscreteState,
+    age: FloatND,
+    period: IntND,
+) -> FloatND:
+    # a dot product with a parameter vector: every argument is one cell's scalar
+    terms = jnp.stack([utility, CE, jnp.sqrt(age) / (1.0 + period)])
+    return jnp.tanh(terms @ weights / 10.0) + 0.1 * weights[last_occupation]
+
+
+def _curved_by_action(
+    *, utility: FloatND, CE: FloatND, weight: float, consumption: ContinuousAction
+) -> FloatND:
+    return utility + weight * CE / (1.0 + 0.1 * consumption * jnp.abs(CE))
+
+
+def _curved_by_tier(
+    *, utility: FloatND, CE: FloatND, weights: FloatND, tier: IntND
+) -> FloatND:
+    return jnp.maximum(utility, 0.1) + weights[tier] * CE
+
+
+def _patience(*, last_occupation: DiscreteState) -> FloatND:
+    return jnp.asarray([0.95, 0.9, 0.8])[last_occupation]
+
+
+def _tier(*, last_occupation: DiscreteState) -> IntND:
+    return jnp.minimum(last_occupation, 1)
+
+
+def _indifferent(*, utility: FloatND, CE: FloatND) -> FloatND:
+    return jnp.zeros_like(utility + CE)
+
+
+def _myopic(*, utility: FloatND, CE: FloatND) -> FloatND:
+    return utility + 0.0 * CE
+
+
+# Functions an aggregator of the same variant reads by name.
+AGGREGATOR_FUNCTIONS: dict[str, dict[str, Callable[..., FloatND | IntND]]] = {
+    "function": {"patience": _patience},
+    "decoupled_function": {"patience": _patience},
+    "curved_function": {"tier": _tier},
+}
+
+_WEIGHTS = jnp.asarray([0.95, 0.9, 0.8])
+
+# A regime's `koopmans_aggregator` with the aggregator's parameters.
+AGGREGATORS: dict[
+    str,
+    tuple[
+        Callable[..., FloatND] | lcm.Phased | lcm.Decoupled, dict[str, UserParamsNode]
+    ],
+] = {
+    # `utility + weight * CE`, the weight from every source an aggregator can read
+    "param": (weighted, {"weight": 0.95}),
+    "fixed_param": (weighted, {"weight": 0.95}),
+    "two_params": (_present_biased, {"beta": 0.7, "weight": 0.95}),
+    "undiscounted": (_undiscounted, {}),
+    "function": (_weighted_by_function, {}),
+    "age": (_weighted_by_age, {"weight": 0.95}),
+    "state": (_weighted_by_state, {"weights": _WEIGHTS}),
+    "action": (_weighted_by_action, {"weights": _WEIGHTS}),
+    "phased": (
+        lcm.Phased(solve=weighted, simulate=_present_biased),
+        {"beta": 0.7, "weight": 0.95},
+    ),
+    # any other function of the two
+    "curved": (curved, {"weight": 0.6, "rho": 0.5}),
+    "floored": (_floored, {"weight": 0.95, "floor": 0.4}),
+    "curved_age_state": (_curved_by_age_and_state, {"weights": _WEIGHTS}),
+    "curved_action": (_curved_by_action, {"weight": 0.95}),
+    "curved_function": (_curved_by_tier, {"weights": _WEIGHTS}),
+    "curved_phased": (
+        lcm.Phased(solve=curved, simulate=weighted),
+        {"weight": 0.6, "rho": 0.5},
+    ),
+    # one function chooses, another is stored
+    "decoupled": (
+        lcm.Decoupled(objective=_present_biased, value=weighted),
+        {"beta": 0.4, "weight": 0.95},
+    ),
+    "decoupled_phased": (
+        lcm.Decoupled(
+            objective=lcm.Phased(solve=weighted, simulate=_present_biased),
+            value=weighted,
+        ),
+        {"beta": 0.4, "weight": 0.95},
+    ),
+    "decoupled_function": (
+        lcm.Decoupled(objective=_weighted_by_function, value=weighted),
+        {"weight": 0.95},
+    ),
+    "decoupled_myopic": (
+        lcm.Decoupled(objective=_myopic, value=weighted),
+        {"weight": 0.95},
+    ),
+    "decoupled_indifferent": (
+        lcm.Decoupled(objective=_indifferent, value=weighted),
+        {"weight": 0.95},
+    ),
+    "decoupled_curved": (
+        lcm.Decoupled(objective=_present_biased, value=curved),
+        {"beta": 0.4, "weight": 0.6, "rho": 0.5},
+    ),
+}
 
 
 HALF_YEARS = AgeGrid(start=25, inclusive_stop=26, step="6M")

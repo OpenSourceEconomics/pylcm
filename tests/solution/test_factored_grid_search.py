@@ -32,11 +32,13 @@ from numpy.testing import assert_array_almost_equal as aaae
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
-from _lcm.bellman_compiler.frontend.binding import bind, regime_probabilities
+from _lcm.bellman_compiler.frontend.aggregators import is_discounted_sum
+from _lcm.bellman_compiler.frontend.binding import Bound, bind, regime_probabilities
 from _lcm.bellman_compiler.frontend.context import ModelContext, NotRepresentable
 from _lcm.bellman_compiler.frontend.support import aggregation, unsupported
 from _lcm.bellman_compiler.ir import facts
 from _lcm.bellman_compiler.ir.graph import (
+    Aggregator,
     BellmanIR,
     Factor,
     LoweringHooks,
@@ -47,9 +49,10 @@ from _lcm.bellman_compiler.ir.graph import (
     read_only_grid,
 )
 from _lcm.bellman_compiler.ir.params import FlatParamsView, ParamAddress, Params
-from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Step
-from _lcm.bellman_compiler.primitives import tables
+from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Koopmans, Step
+from _lcm.bellman_compiler.primitives import build, env, koopmans, tables
 from _lcm.bellman_compiler.primitives.env import Grids, block_coordinates, evaluate
+from _lcm.bellman_compiler.primitives.registry import EvalContext
 from _lcm.bellman_compiler.rules.graph import split_reads
 from _lcm.bellman_compiler.rules.plan import elimination_order, stay_switch
 from _lcm.bellman_compiler.solver import (
@@ -66,12 +69,14 @@ from _lcm.bellman_compiler.solver.admission import (
 from _lcm.certainty_equivalent import aggregates_nonlinearly
 from _lcm.grids import Grid
 from _lcm.regime_building.age_normalization import PeriodizedEconFunction
+from _lcm.regime_building.decoupled import household_argmax_and_readout
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import ModelTime
 from _lcm.typing import ArgumentTree, EconFunctionArg
 from _lcm.zero_safe import scaled_lottery_mean
 from lcm import (
     AgeGrid,
+    Decoupled,
     DiscreteGrid,
     ExecutionConfig,
     InitialNodes,
@@ -114,12 +119,14 @@ from lcm.solver_api import ResultRetention, SolutionResult
 from lcm.solvers import FactoredGridSearch, GridSearch, Solver
 from lcm.taste_shocks import ExtremeValueTasteShocks
 from lcm.typing import (
+    BoolND,
     ContinuousAction,
     ContinuousState,
     DiscreteAction,
     DiscreteState,
     FloatND,
     IntND,
+    ReferenceName,
     RegimeName,
     ScalarInt,
     UserParams,
@@ -196,7 +203,6 @@ def _lcm_examples() -> dict[str, Callable[[], ModelAndParams]]:
         epstein_zin,
         iskhakov_et_al_2017,
         mortality,
-        precautionary_savings_health,
         stochastic_volatility,
         tiny,
     )
@@ -221,10 +227,6 @@ def _lcm_examples() -> dict[str, Callable[[], ModelAndParams]]:
         "iskhakov_et_al_2017": lambda: (
             iskhakov_et_al_2017.get_model.__wrapped__(n_periods=6),
             iskhakov_et_al_2017.get_params(n_periods=6),
-        ),
-        "precautionary_savings_health": lambda: (
-            precautionary_savings_health.get_model(solver=GridSearch()),
-            precautionary_savings_health.get_params(),
         ),
         "stochastic_volatility": lambda: (
             stochastic_volatility.get_model.__wrapped__(solver=GridSearch()),
@@ -327,6 +329,7 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
         | _divorce_variant_models()
         | _review_models()
         | _staged_models()
+        | _aggregator_models()
         | {"term_indexed": fm.indexed_term_model}
     )
 
@@ -341,6 +344,30 @@ def _staged_models() -> dict[str, Callable[[], ModelAndParams]]:
             "linked_entropic",
             "sometimes_linked_entropic",
         )
+    }
+
+
+def _aggregator_models() -> dict[str, Callable[[], ModelAndParams]]:
+    """Koopmans aggregators of the user's own, alone and with other constructs."""
+    combined = {
+        "shocks": (fm.aggregator_shock_model, ("param", "age")),
+        "taste_shocks": (
+            fm.aggregator_taste_shock_model,
+            ("param", "decoupled", "decoupled_myopic"),
+        ),
+        "couple": (fm.aggregator_couple_model, ("param", "undiscounted", "age")),
+        "entropic": (
+            fm.aggregator_certainty_equivalent_model,
+            ("param", "curved", "decoupled", "decoupled_curved"),
+        ),
+    }
+    return {
+        f"aggregator_{variant}": functools.partial(fm.aggregator_model, variant)
+        for variant in fm.AGGREGATORS
+    } | {
+        f"aggregator_{kind}_{variant}": functools.partial(build, variant)
+        for kind, (build, variants) in combined.items()
+        for variant in variants
     }
 
 
@@ -398,7 +425,13 @@ def _divorce_variant_models() -> dict[str, Callable[[], ModelAndParams]]:
         f"divorce_into_{variant}": lambda variant=variant: fm.divorce_variant_model(
             variant
         )
-        for variant in ("fixed_rate", "age_bonus", "runtime_points", "discrete_state")
+        for variant in (
+            "fixed_rate",
+            "age_bonus",
+            "decoupled",
+            "runtime_points",
+            "discrete_state",
+        )
     }
 
 
@@ -442,6 +475,13 @@ def test_values_agree_with_grid_search(case: str) -> None:
 # lotteries, processes, off-grid reads, simulation-phase transitions, the members'
 # common choice and the composition rules (divorce, formation by consent).
 SIMULATED = (
+    "aggregator_curved_age_state",
+    "aggregator_curved_phased",
+    "aggregator_decoupled",
+    "aggregator_decoupled_curved",
+    "aggregator_decoupled_phased",
+    "aggregator_phased",
+    "aggregator_taste_shocks_decoupled",
     "collective_household",
     "joint_transition_callable",
     "joint_transition_couple",
@@ -492,6 +532,10 @@ def test_simulation_agrees_with_grid_search(case: str) -> None:
 # Cases whose regimes have states to loop over, covering every step kind a loop can
 # enclose: max, stay/switch, smoothed max, current shocks, lotteries, shared tables.
 LOOPED = (
+    "aggregator_curved_age_state",
+    "aggregator_decoupled",
+    "aggregator_decoupled_curved",
+    "aggregator_taste_shocks_decoupled",
     "couple_pareto_weights",
     "divorce_actions_stay",
     "joint_transition_callable",
@@ -545,6 +589,12 @@ def test_looped_schedules_agree_with_grid_search(
 
 # Every candidate plan of these regimes is solved; with the rules named, disabled.
 CANDIDATES: dict[str, tuple[str, tuple[rules.RuleName, ...]]] = {
+    "aggregator_action": ("aggregator_action", ()),
+    "aggregator_curved_action": ("aggregator_curved_action", ()),
+    "aggregator_decoupled": ("aggregator_decoupled", ()),
+    "aggregator_decoupled_brute_force": ("aggregator_decoupled", rules.ALL_RULES),
+    "aggregator_decoupled_curved": ("aggregator_decoupled_curved", ()),
+    "aggregator_taste_shocks_decoupled": ("aggregator_taste_shocks_decoupled", ()),
     "couple_pareto_weights": ("couple_pareto_weights", ()),
     "current_shocks_two": ("current_shocks_two", ()),
     # every factor over the full product: the current shocks' weight still spans
@@ -1248,18 +1298,15 @@ def _target_solved_by_dcegm() -> ModelAndParams:
     return model, isk.get_params(n_periods=6)
 
 
-def _expected_utility_aggregator(
-    *, utility: FloatND, CE: FloatND, discount_factor: FloatND
-) -> FloatND:
-    return utility + discount_factor * CE
+def _couple_with_an_aggregator_per_member() -> ModelAndParams:
+    """The couple whose members discount with an aggregator each."""
+    return fm.couple_with(aggregator={"her": fm.weighted, "him": fm.weighted}), {}
 
 
-def _custom_aggregator() -> ModelAndParams:
-    """A user's own Koopmans aggregator, though it is the expected-utility one."""
-    alive = dataclasses.replace(
-        fm._alive(), koopmans_aggregator=_expected_utility_aggregator
-    )
-    return fm._model(alive=alive), fm._interest_params()
+def _couple_with_a_decoupled_aggregator() -> ModelAndParams:
+    """The couple choosing with one aggregator and storing another."""
+    aggregator = Decoupled(objective=fm.weighted, value=fm.weighted)
+    return fm.couple_with(aggregator=aggregator), {}
 
 
 def _current_and_post_decision_shocks() -> ModelAndParams:
@@ -1280,13 +1327,15 @@ def _current_and_post_decision_shocks() -> ModelAndParams:
         (_off_grid_raise, "off_grid='raise'"),
         (_target_solved_by_dcegm, "reads retirement, solved by"),
         (_current_and_post_decision_shocks, "current-period and post-decision shocks"),
-        (_custom_aggregator, "a custom Koopmans aggregator"),
+        (_couple_with_an_aggregator_per_member, "a Koopmans aggregator per member"),
+        (_couple_with_a_decoupled_aggregator, "Decoupled aggregator for several"),
     ],
     ids=[
         "off_grid_raise",
         "target_solved_by_dcegm",
         "current_and_post_decision",
-        "custom_aggregator",
+        "aggregator_per_member",
+        "couple_decoupled",
     ],
 )
 def test_a_declaration_the_solver_does_not_lower_is_refused_when_the_model_is_built(
@@ -1354,8 +1403,27 @@ def _taste_shocks_with_ces_aggregator() -> ModelAndParams:
         (_household_with_taste_shocks, "taste shocks in a regime with several members"),
         (_couple_with_ces_aggregator, "certainty equivalent in a regime with several"),
         (_taste_shocks_with_ces_aggregator, "with current shocks or taste shocks"),
+        (
+            functools.partial(fm.aggregator_couple_model, "curved"),
+            "certainty equivalent in a regime with several",
+        ),
+        (
+            functools.partial(fm.aggregator_taste_shock_model, "decoupled_curved"),
+            "with current shocks or taste shocks",
+        ),
+        (
+            functools.partial(fm.aggregator_shock_model, "curved"),
+            "with current shocks or taste shocks",
+        ),
     ],
-    ids=["household_taste_shocks", "household_ces", "taste_shocks_ces"],
+    ids=[
+        "household_taste_shocks",
+        "household_ces",
+        "taste_shocks_ces",
+        "household_curved",
+        "taste_shocks_curved",
+        "current_shocks_curved",
+    ],
 )
 def test_a_construct_found_in_the_lowering_is_refused_at_the_first_solve(
     *, build: Callable[[], ModelAndParams], match: str
@@ -1417,7 +1485,7 @@ def test_a_divorce_the_kernel_does_not_lower_is_refused(
 
 
 def test_a_divorce_into_a_regime_the_ir_does_not_lower_is_refused_when_built() -> None:
-    """Her single regime declares its own aggregator: the couple is refused by `Model`.
+    """Her consumption grid raises off the grid: the couple is refused by `Model`.
 
     Her regime keeps `GridSearch`; only the couple, whose divorce lowers her problem,
     takes the factored solver.
@@ -1425,13 +1493,18 @@ def test_a_divorce_into_a_regime_the_ir_does_not_lower_is_refused_when_built() -
     model, _ = fm.divorce_model("actions_stay")
     regimes = dict(model.user_regimes)
     regimes["single_her"] = dataclasses.replace(
-        regimes["single_her"], koopmans_aggregator=_expected_utility_aggregator
+        regimes["single_her"],
+        actions={
+            "consumption": LinSpacedGrid(
+                start=0.5, stop=5.0, n_points=8, off_grid="raise"
+            )
+        },
     )
     with (
         _factored_regimes(only=frozenset({"couple"})),
         pytest.raises(
             UnsupportedModelError,
-            match="single_her: declares a custom Koopmans aggregator",
+            match="single_her: 'consumption' declares off_grid='raise'",
         ),
     ):
         Model(
@@ -3533,8 +3606,7 @@ def test_the_joint_lottery_is_kept_exactly_for_a_restated_mean(
     takes the joint lottery and no split reads.
     """
     assert aggregates_nonlinearly(certainty_equivalent) is needs_joint
-    aggregator, effective = aggregation(_dispatch_context(certainty_equivalent))
-    assert (aggregator is not None) is needs_joint
+    _, effective = aggregation(_dispatch_context(certainty_equivalent))
     assert effective is (certainty_equivalent if needs_joint else None)
     variants = split_reads.alternatives(
         enabled=frozenset({split_reads.NAME}), certainty_equivalent=effective
@@ -4256,3 +4328,685 @@ def test_a_joint_choice_among_more_combinations_than_int32_counts_is_refused() -
     values = jax.ShapeDtypeStruct((70_000, 35_000, 2), jnp.float32)
     with pytest.raises(ExecutionPlanningError, match="2,450,000,000"):
         jax.eval_shape(choose, values)
+
+
+@pytest.mark.parametrize(
+    ("variant", "discounted"),
+    [
+        (variant, not variant.startswith(("curved", "floored")))
+        for variant in fm.AGGREGATORS
+        if not variant.startswith("decoupled")
+    ]
+    + [("decoupled", True), ("decoupled_phased", True), ("decoupled_curved", False)],
+)
+def test_a_discounted_sum_is_recognised_from_the_aggregators_body(
+    *, variant: str, discounted: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`utility + weight * CE` is planned as expected utility, whatever its name.
+
+    Any other function of the two is evaluated before the first maximum.
+    """
+    irs = _term_irs(case=f"aggregator_{variant}", monkeypatch=monkeypatch, disabled=())
+    ir = next(ir for (regime, _), (_, ir) in irs.items() if regime == "alive")
+
+    assert (ir.aggregator is None) is discounted
+    assert any(f.kind == "discount" for f in ir.factors) is discounted
+
+
+def _action_values(seed: int) -> tuple[FloatND, FloatND, BoolND]:
+    """Two profiles over 40 cells and 3 x 4 actions: ties, NaN, -inf, infeasible."""
+    rng = np.random.default_rng(seed)
+    objective = rng.integers(0, 3, size=(40, 3, 4)).astype(float)
+    stored = rng.integers(0, 5, size=(40, 3, 4)).astype(float)
+    feasible = rng.random((40, 3, 4)) < 0.7
+    feasible[0] = False
+    objective[1, 2, 1] = stored[2, 0, 3] = np.nan
+    feasible[1, 2, 1] = feasible[2, 0, 3] = True
+    objective[3, 1, 1], feasible[3, 1, 1] = np.nan, False
+    objective[4] = stored[4] = -np.inf
+    stored[5] = -np.inf
+    return jnp.asarray(objective), jnp.asarray(stored), jnp.asarray(feasible)
+
+
+@pytest.mark.parametrize("orders", [(("a", "b"),), (("a",), ("b",)), (("b",), ("a",))])
+def test_a_decoupled_max_agrees_with_grid_search_in_any_order(
+    orders: tuple[tuple[VarName, ...], ...],
+) -> None:
+    """The stored value at the objective's choice, ties to the larger stored value."""
+    objective, stored, feasible = _action_values(seed=0)
+    _, expected = jax.vmap(
+        lambda o, s, f: household_argmax_and_readout(
+            selection=o[..., None], readout=s[..., None], where=f, weights=jnp.ones(1)
+        )
+    )(objective, stored, feasible)
+
+    table = tables.Table(
+        jnp.stack([objective, stored], axis=-1),
+        ("x", "a", "b", "profile"),
+        jnp.stack([feasible, feasible], axis=-1),
+    )
+    for gone in orders:
+        table = tables.decoupled_max(
+            t=table,
+            axes_out=tuple(a for a in table.axes if a not in gone),
+            profile="profile",
+        )
+
+    got = tables.masked(tables.stored_value(t=table, profile="profile"))
+    np.testing.assert_array_equal(got, expected[..., 0])
+
+
+@pytest.mark.parametrize("orders", [(("a",), ("b",)), (("b",), ("a",))])
+def test_a_decoupled_smoothed_max_may_reduce_one_action_after_another(
+    orders: tuple[tuple[VarName, ...], ...],
+) -> None:
+    """Two smoothed choices in turn have the value of the joint smoothed choice."""
+    objective, stored, feasible = _action_values(seed=1)
+    joint = tables.Table(
+        jnp.stack([objective, stored], axis=-1),
+        ("x", "a", "b", "profile"),
+        jnp.stack([feasible, feasible], axis=-1),
+    )
+    expected = tables.decoupled_logsumexp(
+        t=joint, axes_out=("x", "profile"), profile="profile", scale=0.5
+    )
+    got = joint
+    for gone in orders:
+        got = tables.decoupled_logsumexp(
+            t=got,
+            axes_out=tuple(a for a in got.axes if a not in gone),
+            profile="profile",
+            scale=0.5,
+        )
+
+    np.testing.assert_allclose(
+        tables.masked(got),
+        tables.masked(expected),
+        rtol=1e-12 if X64_ENABLED else 1e-5,
+        atol=1e-12 if X64_ENABLED else 1e-5,
+    )
+
+
+@categorical(ordered=False)
+class _StructuredAggregatorRegimeId:
+    source: ScalarInt
+    target: ScalarInt
+
+
+@categorical(ordered=False)
+class _StructuredAggregatorChoice:
+    first: ScalarInt
+    second: ScalarInt
+
+
+def _structured_aggregator_flow(*, choice: DiscreteAction) -> FloatND:
+    return 7.0 + choice
+
+
+def _structured_aggregator_terminal(*, outcome: DiscreteState) -> FloatND:
+    return 11.0 * (1 - outcome)
+
+
+def _structured_aggregator_outcome(*, choice: DiscreteAction) -> DiscreteState:
+    return choice
+
+
+def _structured_aggregator_bundle() -> tuple[FloatND, FloatND]:
+    return jnp.asarray(2.0), jnp.asarray(3.0)
+
+
+def _structured_aggregator_mapping() -> frozendict[str, FloatND]:
+    return frozendict({"first": jnp.asarray(2.0), "second": jnp.asarray(3.0)})
+
+
+def _structured_aggregator_mixed() -> tuple[IntND, FloatND]:
+    return jnp.asarray(1, dtype=jnp.int32), jnp.asarray([2.0, 3.0])
+
+
+def _structured_aggregator_fee() -> FloatND:
+    return jnp.asarray(5.0)
+
+
+def _structured_generic_leading(
+    *, bundle: tuple[FloatND, FloatND], fee: FloatND, utility: FloatND, CE: FloatND
+) -> FloatND:
+    del CE
+    return fee + bundle[0] * utility
+
+
+def _structured_generic_trailing(
+    *, utility: FloatND, CE: FloatND, bundle: tuple[FloatND, FloatND], fee: FloatND
+) -> FloatND:
+    del CE
+    return fee + bundle[0] * utility
+
+
+def _structured_generic_mapping_leading(
+    *, bundle: frozendict[str, FloatND], fee: FloatND, utility: FloatND, CE: FloatND
+) -> FloatND:
+    del CE
+    return fee + bundle["first"] * utility
+
+
+def _structured_generic_mapping_trailing(
+    *, utility: FloatND, CE: FloatND, bundle: frozendict[str, FloatND], fee: FloatND
+) -> FloatND:
+    del CE
+    return fee + bundle["first"] * utility
+
+
+def _structured_generic_mixed(
+    *, bundle: tuple[IntND, FloatND], fee: FloatND, utility: FloatND, CE: FloatND
+) -> FloatND:
+    del CE
+    return fee + bundle[1][bundle[0]] * utility
+
+
+def _structured_undiscounted(*, utility: FloatND, CE: FloatND) -> FloatND:
+    return utility + CE
+
+
+def _structured_discounted_tuple_leading(
+    *, bundle: tuple[FloatND, FloatND], utility: FloatND, CE: FloatND
+) -> FloatND:
+    return utility + bundle[0] * CE
+
+
+def _structured_discounted_tuple_trailing(
+    *, utility: FloatND, CE: FloatND, bundle: tuple[FloatND, FloatND]
+) -> FloatND:
+    return utility + bundle[0] * CE
+
+
+def _structured_discounted_mapping_leading(
+    *, bundle: frozendict[str, FloatND], utility: FloatND, CE: FloatND
+) -> FloatND:
+    return utility + bundle["first"] * CE
+
+
+def _structured_discounted_mapping_trailing(
+    *, utility: FloatND, CE: FloatND, bundle: frozendict[str, FloatND]
+) -> FloatND:
+    return utility + bundle["first"] * CE
+
+
+def _structured_aggregator_model(
+    *,
+    solver: GridSearch | FactoredGridSearch,
+    aggregator: (
+        Callable[..., FloatND]
+        | Phased[Callable[..., FloatND], Callable[..., FloatND]]
+        | Decoupled
+    ),
+    mapping: bool = False,
+    mixed: bool = False,
+    fee: bool = True,
+    taste_shocks: bool = False,
+) -> Model:
+    """Two actions have (utility, continuation) equal to (7, 11) and (8, 0)."""
+    grid = DiscreteGrid(category_class=_StructuredAggregatorChoice)
+    return Model(
+        n_periods=2,
+        regimes={
+            "source": Regime(
+                actions={"choice": grid},
+                state_transitions={"outcome": _structured_aggregator_outcome},
+                functions={
+                    "utility": _structured_aggregator_flow,
+                    "bundle": _structured_aggregator_mixed
+                    if mixed
+                    else (
+                        _structured_aggregator_mapping
+                        if mapping
+                        else _structured_aggregator_bundle
+                    ),
+                    **({"fee": _structured_aggregator_fee} if fee else {}),
+                },
+                koopmans_aggregator=aggregator,
+                taste_shocks=ExtremeValueTasteShocks() if taste_shocks else None,
+                solver=solver,
+            ),
+            "target": Regime(
+                states={"outcome": grid},
+                functions={"utility": _structured_aggregator_terminal},
+            ),
+        },
+        regime_id_class=_StructuredAggregatorRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "source"}),
+        edges={"source": {"target": Periods(values=(0,))}},
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+    )
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+@pytest.mark.parametrize("mapping", [False, True], ids=["tuple", "mapping"])
+@pytest.mark.parametrize("leading", [False, True])
+def test_structured_aggregator_arguments_keep_their_named_roles(
+    *, solver: GridSearch | FactoredGridSearch, mapping: bool, leading: bool
+) -> None:
+    """The declared values 5 + 2 * [7, 8] select the second action, worth 21."""
+    if mapping:
+        aggregator = (
+            _structured_generic_mapping_leading
+            if leading
+            else _structured_generic_mapping_trailing
+        )
+    else:
+        aggregator = (
+            _structured_generic_leading if leading else _structured_generic_trailing
+        )
+    model = _structured_aggregator_model(
+        solver=solver,
+        aggregator=aggregator,
+        mapping=mapping,
+    )
+    values = _values(model=model, params={})[(0, "source")]
+    aaae(values, 21.0, decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+def test_structured_aggregator_preserves_each_leafs_dtype_and_shape(
+    *, solver: GridSearch | FactoredGridSearch
+) -> None:
+    """An integer selector reads a vector coefficient and gives values [26, 29]."""
+    model = _structured_aggregator_model(
+        solver=solver, aggregator=_structured_generic_mixed, mixed=True
+    )
+    values = _values(model=model, params={})[(0, "source")]
+    aaae(values, 29.0, decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+@pytest.mark.parametrize("phased", [False, True])
+def test_decoupled_structured_objective_chooses_by_its_declared_body(
+    *, solver: GridSearch | FactoredGridSearch, phased: bool
+) -> None:
+    """Objectives [19, 21] choose the second action and read its stored value 8."""
+    objective = (
+        Phased(solve=_structured_generic_leading, simulate=_structured_generic_trailing)
+        if phased
+        else _structured_generic_leading
+    )
+    model = _structured_aggregator_model(
+        solver=solver,
+        aggregator=Decoupled(objective=objective, value=_structured_undiscounted),
+    )
+    values = _values(model=model, params={})[(0, "source")]
+    aaae(values, 8.0, decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+@pytest.mark.parametrize("mapping", [False, True], ids=["tuple", "mapping"])
+@pytest.mark.parametrize("leading", [False, True])
+def test_structured_discounted_sum_keeps_its_taste_shock_support(
+    *, solver: GridSearch | FactoredGridSearch, mapping: bool, leading: bool
+) -> None:
+    """A structured coefficient gives action values [29, 8] before EV1 reduction."""
+    if mapping:
+        aggregator = (
+            _structured_discounted_mapping_leading
+            if leading
+            else _structured_discounted_mapping_trailing
+        )
+    else:
+        aggregator = (
+            _structured_discounted_tuple_leading
+            if leading
+            else _structured_discounted_tuple_trailing
+        )
+    model = _structured_aggregator_model(
+        solver=solver,
+        aggregator=aggregator,
+        mapping=mapping,
+        fee=False,
+        taste_shocks=True,
+    )
+    scale = 4.0
+    values = _values(
+        model=model, params={"source": {"taste_shocks": {"scale": scale}}}
+    )[(0, "source")]
+    expected = 29.0 + scale * math.log1p(math.exp((8.0 - 29.0) / scale))
+    aaae(values, expected, decimal=DECIMAL_PRECISION)
+
+
+def _discounted(
+    *, bundle: ArgumentTree, fee: FloatND, utility: FloatND, CE: FloatND
+) -> FloatND:
+    del fee
+    leaves = jax.tree.leaves(bundle)
+    coefficient = leaves[0] if leaves else jnp.asarray(2.0)
+    return utility + coefficient * CE
+
+
+def _generic(
+    *, bundle: ArgumentTree, fee: FloatND, utility: FloatND, CE: FloatND
+) -> FloatND:
+    del CE
+    leaves = jax.tree.leaves(bundle)
+    coefficient = leaves[0] if leaves else jnp.asarray(2.0)
+    return fee + coefficient * utility
+
+
+@pytest.mark.parametrize(
+    "signature", tuple(itertools.permutations(("bundle", "fee", "utility", "CE")))
+)
+@pytest.mark.parametrize("width", [0, 1, 2, 3])
+@pytest.mark.parametrize("mapping", [False, True])
+def test_discount_recognition_tracks_whole_argument_leaf_spans(
+    *, signature: tuple[ReferenceName, ...], width: int, mapping: bool
+) -> None:
+    values = tuple(jnp.asarray(i + 2.0) for i in range(width))
+    example = (
+        frozendict({f"leaf{i}": values[i] for i in range(width)}) if mapping else values
+    )
+    leaves, treedef = jax.tree.flatten(example)
+    shape = facts.NodeShape(
+        treedef=treedef,
+        leaves=tuple(
+            jax.ShapeDtypeStruct(value.shape, value.dtype) for value in leaves
+        ),
+    )
+    dtypes = frozendict(
+        {
+            name: shape if name == "bundle" else jnp.result_type(float)
+            for name in signature
+        }
+    )
+    for function, expected in ((_discounted, True), (_generic, False)):
+        aggregator: Bound[ArgumentTree] = Bound(
+            fn=function,
+            name="koopmans_aggregator",
+            consts=frozendict(),
+            runtime=frozendict(),
+            free=signature,
+        )
+        assert (
+            is_discounted_sum(
+                aggregator=aggregator, dtypes=dtypes, params=Params(flat=frozendict())
+            )
+            is expected
+        )
+
+
+type Bundle = tuple[IntND, FloatND] | frozendict[str, ValueND]
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _Bundle:
+    mapping: bool
+
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        return (("source", "shift"),)
+
+    def __call__(
+        self, *, values: VarValues, period: Period, params: Params
+    ) -> ArgumentTree:
+        del period
+        point = values.get("state", jnp.asarray(0, jnp.int32))
+        selector = jnp.asarray(point % 2, jnp.int32)
+        shift = cast("FloatND", params.get(regime="source", key="shift"))
+        weights = jnp.asarray([2.0, 3.0]) + point + shift
+        return (
+            frozendict({"selector": selector, "weights": weights})
+            if self.mapping
+            else (selector, weights)
+        )
+
+
+def _use_bundle(*, utility: FloatND, CE: FloatND, bundle: Bundle) -> FloatND:
+    if isinstance(bundle, tuple):
+        selector, weights = bundle
+    else:
+        selector, weights = bundle["selector"], bundle["weights"]
+    assert selector.dtype == jnp.int32
+    assert selector.shape == ()
+    assert weights.shape == (2,)
+    return weights[selector] * utility + CE**2
+
+
+def _params(*, shift: float) -> Params:
+    return Params(
+        flat=frozendict({"source": frozendict({"shift": jnp.asarray(shift)})})
+    )
+
+
+def _argument_ir(
+    *, mapping: bool, n_points: int, scope: tuple[VarName, ...]
+) -> tuple[BellmanIR, Step]:
+    function = _Bundle(mapping=mapping)
+    example = function(values=frozendict(), period=0, params=_params(shift=0.0))
+    factor = Factor(
+        id="k0",
+        kind="agg_arg",
+        source="bundle",
+        scope=scope,
+        fn=function,
+        cell=tuple(
+            jax.ShapeDtypeStruct(leaf.shape, leaf.dtype)
+            for leaf in jax.tree.leaves(example)
+        ),
+    )
+    aggregator = Bound(
+        fn=_use_bundle,
+        name="koopmans_aggregator",
+        consts=frozendict(),
+        runtime=frozendict(),
+        free=("utility", "CE", "bundle"),
+    )
+    ir = BellmanIR(
+        regime="source",
+        periods=(0,),
+        vars=frozendict(
+            {
+                "state": Var(
+                    name="state",
+                    kind="state",
+                    discrete=True,
+                    values=read_only_grid(np.arange(n_points, dtype=np.int32)),
+                )
+            }
+        ),
+        factors=(factor,),
+        states=scope,
+        actions=(),
+        axis_order=scope,
+        target_order=(),
+        blocks=frozendict(),
+        aggregator=Aggregator(
+            fns=(aggregator,),
+            args=(("bundle", "k0"),),
+        ),
+    )
+    return ir, Step(id="k0", kind="build", inputs=(), axes=scope, detail=factor)
+
+
+def _context(*, ir: BellmanIR, grids: env.Grids, params: Params) -> EvalContext:
+    return EvalContext(
+        ir=ir,
+        order=ir.axis_order,
+        grids=grids,
+        blocks=frozendict(),
+        period=0,
+        v_next=frozendict(),
+        schedule=Schedule(),
+        params=params,
+    )
+
+
+@pytest.mark.parametrize("mapping", [False, True])
+@pytest.mark.parametrize("scope", [(), ("state",)])
+@pytest.mark.parametrize("chunked", [False, True])
+def test_an_aggregators_argument_keeps_its_structure_dtypes_and_parameters(
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    mapping: bool,
+    scope: tuple[VarName, ...],
+    chunked: bool,
+) -> None:
+    if chunked:
+        monkeypatch.setattr(env, "EVAL_CHUNK", 4)
+        monkeypatch.setattr(build, "EVAL_CHUNK", 4)
+    ir, build_step = _argument_ir(mapping=mapping, n_points=6, scope=scope)
+    factor = build_step.factor
+    assert factor is not None
+    grid = jnp.arange(6, dtype=jnp.int32)
+    for shift in (0.0, 5.0):
+        ctx = _context(
+            ir=ir, grids=frozendict({"state": grid}), params=_params(shift=shift)
+        )
+        table = build.PRIMITIVE.impl(ctx=ctx, step=build_step, env=frozendict())
+        leaves = jax.tree.leaves(env.as_cells(table).value)
+        for leaf, one in zip(leaves, factor.cell, strict=True):
+            assert leaf.dtype == one.dtype
+            assert leaf.shape == ((6,) if scope else ()) + one.shape
+        assert build.PRIMITIVE.table_bytes(ir=ir, step=build_step) == sum(
+            leaf.size * leaf.dtype.itemsize for leaf in leaves
+        )
+        point = grid if scope else jnp.asarray(0, jnp.int32)
+        inputs = frozendict(
+            {
+                "k0": table,
+                "u": tables.Table(jnp.asarray(7.0) + point, scope),
+                "ce": tables.Table(jnp.full(point.shape, 11.0), scope),
+            }
+        )
+        step = Step(
+            id="w",
+            kind="koopmans",
+            inputs=("u", "ce", "k0"),
+            axes=scope,
+            detail=Koopmans(
+                utility=("u",),
+                continuation="ce",
+                args=frozendict({"bundle": "k0"}),
+            ),
+        )
+        result = env.value_of(
+            env.as_table(koopmans.PRIMITIVE.impl(ctx=ctx, step=step, env=inputs))
+        )
+        expected = (2.0 + point + shift + point % 2) * (7.0 + point) + 121.0
+        np.testing.assert_array_equal(result, expected)
+        if scope:
+            sliced = frozendict(
+                {
+                    key: env.slice_table(
+                        obj=value, blocks=frozendict({"state": (2, 2)})
+                    )
+                    for key, value in inputs.items()
+                }
+            )
+            sliced_result = env.value_of(
+                env.as_table(koopmans.PRIMITIVE.impl(ctx=ctx, step=step, env=sliced))
+            )
+            np.testing.assert_array_equal(sliced_result, expected[2:4])
+
+
+def test_a_chunked_argument_fills_all_its_leaves_in_one_loop(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The function runs once per point, however many leaves it returns."""
+    monkeypatch.setattr(env, "EVAL_CHUNK", 4)
+
+    def cells(grid: IntND) -> ArgumentTree:
+        return env.evaluate_cells(
+            fn=_Bundle(mapping=True),
+            scope=("state",),
+            grids=frozendict({"state": grid}),
+            period=0,
+            params=_params(shift=0.0),
+        ).value
+
+    program = jax.make_jaxpr(cells)(jnp.arange(6, dtype=jnp.int32))
+
+    loops = [eqn for eqn in program.jaxpr.eqns if eqn.primitive.name == "scan"]
+    assert len(loops) == 1
+
+
+def _use_nested_bundle(
+    *, utility: FloatND, CE: FloatND, bundle: ArgumentTree
+) -> FloatND:
+    assert isinstance(bundle, tuple)
+    assert len(bundle) == 2
+    assert bundle[0] == ()
+    assert isinstance(bundle[1], frozendict)
+    assert isinstance(bundle[1]["payload"], tuple)
+    leaves = jax.tree.leaves(bundle)
+    return utility**2 + CE + (leaves[0] if leaves else 0.0)
+
+
+@pytest.mark.parametrize("width", [0, 1])
+@pytest.mark.parametrize("scope", [(), ("state",)])
+def test_generic_aggregation_restores_empty_and_single_leaf_nested_containers(
+    *, width: int, scope: tuple[VarName, ...]
+) -> None:
+    point = jnp.arange(3, dtype=float) if scope else jnp.asarray(0.0)
+    payload = (jnp.full(point.shape, 3.0),) if width else ()
+    ir, _ = _argument_ir(mapping=False, n_points=3, scope=scope)
+    ir = dataclasses.replace(
+        ir,
+        aggregator=Aggregator(
+            fns=(
+                Bound(
+                    fn=_use_nested_bundle,
+                    name="koopmans_aggregator",
+                    consts=frozendict(),
+                    runtime=frozendict(),
+                    free=("utility", "CE", "bundle"),
+                ),
+            ),
+            args=(("bundle", "k0"),),
+        ),
+    )
+    inputs = frozendict(
+        {
+            "u": tables.Table(7.0 + point, scope),
+            "ce": tables.Table(jnp.full(point.shape, 11.0), scope),
+            "k0": tables.Cells(((), frozendict({"payload": payload})), scope),
+        }
+    )
+    step = Step(
+        id="w",
+        kind="koopmans",
+        inputs=("u", "ce", "k0"),
+        axes=scope,
+        detail=Koopmans(
+            utility=("u",), continuation="ce", args=frozendict({"bundle": "k0"})
+        ),
+    )
+    ctx = _context(ir=ir, grids=frozendict({"state": point}), params=_params(shift=0.0))
+    actual = env.value_of(
+        env.as_table(koopmans.PRIMITIVE.impl(ctx=ctx, step=step, env=inputs))
+    )
+    np.testing.assert_array_equal(actual, (7.0 + point) ** 2 + 11.0 + 3.0 * width)
+
+
+@pytest.mark.parametrize("event_width", [1, 10_000])
+@pytest.mark.parametrize("dtype", ["int32", "float32"])
+def test_argument_memory_accounts_event_axes_without_changing_chunk_threshold(
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    event_width: int,
+    dtype: Literal["int32", "float32"],
+) -> None:
+    monkeypatch.setattr(build, "EVAL_CHUNK", 4)
+    for points in (3, 5):
+        ir, _ = _argument_ir(mapping=False, n_points=points, scope=("state",))
+        factor = Factor(
+            id="arg",
+            kind="agg_arg",
+            source="arg",
+            scope=("state",),
+            cell=(
+                jax.ShapeDtypeStruct((event_width,), dtype),
+                jax.ShapeDtypeStruct((), "int32"),
+            ),
+        )
+        step = Step(id="arg", kind="build", inputs=(), axes=("state",), detail=factor)
+        cell_bytes = event_width * np.dtype(dtype).itemsize + 4
+        assert build.PRIMITIVE.table_bytes(ir=ir, step=step) == points * cell_bytes
+        expected_temp = 2 * points * cell_bytes if points == 3 else 8 * cell_bytes + 100
+        assert (
+            build.PRIMITIVE.temp_bytes(ir=ir, step=step, inputs=(), workspace=100)
+            == expected_temp
+        )

@@ -158,6 +158,7 @@ class Primitive:
     kind: StepKind
     impl: Rule
     members: Rule | None = None
+    decoupled: Rule | None = None
     stream: Rule | None = None
     abstract_eval: AbstractEvalRule = reduced_axes
     work: WorkRule = joint_work
@@ -207,6 +208,8 @@ def run_step(
         raise NotImplementedError(msg)
     if ctx.ir.collective and primitive.members is not None:
         return primitive.members(ctx=ctx, step=step, env=env)
+    if ctx.ir.decoupled and primitive.decoupled is not None:
+        return primitive.decoupled(ctx=ctx, step=step, env=env)
     stream = ctx.schedule.stream
     if stream and stream[0] == step.id:
         if primitive.stream is None:

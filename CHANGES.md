@@ -5,6 +5,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `FactoredGridSearch` takes your own Koopmans aggregator
+
+- A regime's `koopmans_aggregator` can now be any function, and it can be `Phased` or
+  `Decoupled`. Before, `FactoredGridSearch` refused all but `LinearAggregator` and
+  `CESAggregator`.
+- An aggregator of the form `utility + weight * CE` is as fast as the default one, and it
+  also works with taste shocks, current-period shocks and several members who share it.
+  Other functions work without these three.
+- A different aggregator for each member is still refused, and so is `Decoupled` in a
+  regime with several members.
+
 ### `DCEGM` and `NEGM` compare candidates in the working precision by default
 
 - The new `SegmentEnvelope` is the default envelope of `DCEGM` and `NEGM`. It builds the

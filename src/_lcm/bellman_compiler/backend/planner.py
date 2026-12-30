@@ -28,8 +28,6 @@ import math
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-from dags import get_free_arguments
-
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Factor, FactorId, VarName
 from _lcm.bellman_compiler.ir.steps import (
@@ -795,25 +793,19 @@ def _koopmans_step(
     made = {s.id for s in built.steps if s.kind == "build"}
     cont = [t for t in terms if t not in made]
     utility = [t for t in terms if t not in cont]
-    args: dict[ParameterName, StepId | None] = {}
-    ins = utility + cont
-    for name in get_free_arguments(ir.aggregator.fn, return_immutables=True):
-        if name in ir.aggregator.args:
-            arg = ir.aggregator.args[name]
-            step = None
-            if arg[0] == "factor":
-                built, step = _build(
-                    planning=planning, built=built, factor=ir.factor(arg[1])
-                )
-            args[name] = step
-            if step is not None:
-                ins.append(step)
+    args: dict[ParameterName, StepId] = {}
+    inputs = utility + cont
+    for name, factor in ir.aggregator.args:
+        built, args[name] = _build(
+            planning=planning, built=built, factor=ir.factor(factor)
+        )
+        inputs.append(args[name])
     return _emit(
         planning=planning,
         built=built,
         kind="koopmans",
-        inputs=tuple(ins),
-        note=f"W = {type(ir.aggregator.fn).__name__}(utility, CE)",
+        inputs=tuple(inputs),
+        note="W(utility, CE)",
         detail=Koopmans(
             utility=tuple(utility), continuation=cont[0], args=frozendict(args)
         ),
