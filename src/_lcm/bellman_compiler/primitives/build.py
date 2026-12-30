@@ -14,7 +14,13 @@ import numpy as np
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Factor, VarName
 from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Step
 from _lcm.bellman_compiler.primitives import tables as tb
-from _lcm.bellman_compiler.primitives.env import Env, EnvTable, evaluate, slice_array
+from _lcm.bellman_compiler.primitives.env import (
+    Env,
+    EnvTable,
+    evaluate,
+    evaluate_cells,
+    slice_array,
+)
 from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
@@ -68,12 +74,14 @@ def _build(  # noqa: C901, PLR0911 - one branch per factor kind
         msg = f"factor {f.id} has no function"
         raise ValueError(msg)
     scope = tuple(a for a in step.axes if a != f.out_var)
+    if f.kind == "agg_arg":
+        # an aggregator reads a code or a period as the integer it is
+        return evaluate_cells(
+            fn=f.fn, scope=scope, grids=grids, period=period, params=ctx.params
+        )
     val = evaluate(fn=f.fn, scope=scope, grids=grids, period=period, params=ctx.params)
     if f.kind == "mask":
         return tb.Table(None, scope, val.astype(bool))
-    if f.kind == "agg_arg":
-        # an aggregator reads a code or a period as the integer it is
-        return tb.Table(jnp.asarray(val), scope)
     if f.kind not in ("weight", "regime_weight", "discount", "outer_weight"):
         return tb.Table(val.astype(jnp.result_type(float)), scope)
     if f.out_var is None:
@@ -114,8 +122,8 @@ def _table_bytes(*, ir: BellmanIR, step: Step) -> int:
     """Float64 values; a read's support flags; a mask's booleans; a coordinate."""
     n = ir.size(step.axes)
     f = step.factor
-    if f is not None and f.kind == "agg_arg" and f.output is not None:
-        return n * _argument_cell_bytes(f)
+    if f is not None and f.kind == "agg_arg":
+        return n * _cell_bytes(f)
     if f is not None and f.kind == "read":
         return n * 11
     if f is not None and f.kind == "mask":
@@ -141,8 +149,8 @@ def _temp_bytes(
         return 0
     out = ir.size(step.axes)
     n = out // (ir.vars[f.out_var].size if f.interp and f.out_var is not None else 1)
-    # The number of grid cells determines chunking; event axes affect bytes only.
-    cell_bytes = _argument_cell_bytes(f) if f.kind == "agg_arg" else 8
+    # the points alone decide on chunks; a structured argument has more bytes at each
+    cell_bytes = _cell_bytes(f) if f.kind == "agg_arg" else 8
     if n > EVAL_CHUNK:
         padded = -(-n // EVAL_CHUNK) * EVAL_CHUNK if f.kind == "agg_arg" else n
         b = padded * cell_bytes + (
@@ -155,12 +163,9 @@ def _temp_bytes(
     return b
 
 
-def _argument_cell_bytes(factor: Factor) -> int:
-    """Return one argument leaf's storage, including every event-axis element."""
-    if factor.output is None:
-        msg = f"aggregator argument {factor.id} has no output shape"
-        raise ValueError(msg)
-    return math.prod(factor.output.shape) * np.dtype(factor.output.dtype).itemsize
+def _cell_bytes(factor: Factor) -> int:
+    """Return the bytes of an aggregator's argument at one point, all its leaves."""
+    return sum(math.prod(x.shape) * np.dtype(x.dtype).itemsize for x in factor.cell)
 
 
 def _factor(step: Step) -> Factor:
@@ -190,8 +195,8 @@ def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     del inputs
     f = _factor(step)
     n = ir.size(step.axes) * (2 ** sum(not c[3] for c in f.coords) if f.coords else 1)
-    if f.kind == "agg_arg" and f.output is not None:
-        n *= math.prod(f.output.shape)
+    if f.kind == "agg_arg":
+        n *= sum(math.prod(x.shape) for x in f.cell)
     if f.kind == "weight" and f.interp and f.out_var is not None:
         # a split read stores the coordinate, not weights over the read axis
         n //= ir.vars[f.out_var].size

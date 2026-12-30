@@ -55,32 +55,6 @@ from lcm.typing import (
 )
 
 
-@dataclass(frozen=True, kw_only=True)
-class ArgumentLeaf:
-    """Return one numeric leaf of a composed aggregator argument.
-
-    Each leaf is a factor of its own and calls the whole function. XLA shares that work
-    between the leaves up to `EVAL_CHUNK` points; beyond it, every leaf repeats it.
-    """
-
-    function: FactorFunction
-    """The function producing the whole argument."""
-
-    index: int
-    """The leaf's position in JAX's pytree order."""
-
-    @property
-    def addresses(self) -> tuple[ParamAddress, ...]:
-        return self.function.addresses
-
-    def __call__(
-        self, *, values: VarValues, period: Period, params: Params
-    ) -> ArgumentTree:
-        return jax.tree.leaves(
-            self.function(values=values, period=period, params=params)
-        )[self.index]
-
-
 @dataclass(frozen=True)
 class Stacked:
     """One function per entry of an axis, read at the point's index on that axis.

@@ -67,7 +67,7 @@ class Koopmans:
 
     utility: tuple[StepId, ...]
     continuation: StepId
-    args: frozendict[ParameterName, tuple[StepId, ...]]
+    args: frozendict[ParameterName, StepId]
 
 
 @dataclass(frozen=True, kw_only=True)

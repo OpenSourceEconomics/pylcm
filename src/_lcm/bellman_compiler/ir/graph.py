@@ -239,27 +239,14 @@ class Factor:
     Applied as `w + d * (w - neighbour)`, when the process asks for it in the solve.
     """
 
-    output: jax.ShapeDtypeStruct | None = None
-    """For an aggregator argument leaf: its per-cell event shape and dtype."""
+    cell: tuple[jax.ShapeDtypeStruct, ...] = ()
+    """For an aggregator's argument: the shape and dtype of each of its leaves at one
+    point. The argument may be a tuple or a mapping."""
 
     @property
     def full_scope(self) -> tuple[VarName, ...]:
         """Return the scope, then the draw a weight returns probabilities over."""
         return self.scope + ((self.out_var,) if self.out_var else ())
-
-
-@dataclass(frozen=True, kw_only=True)
-class AggregatorArgument:
-    """Describe an aggregator argument's numeric leaf factors and container."""
-
-    name: ParameterName
-    """The argument's name in the aggregator signature."""
-
-    factors: tuple[FactorId, ...]
-    """The leaf factors in JAX's pytree order."""
-
-    treedef: jax.tree_util.PyTreeDef
-    """The structure reconstructed from those leaves at each grid cell."""
 
 
 @dataclass(frozen=True)
@@ -270,9 +257,9 @@ class Aggregator:
     """The aggregator with its parameters bound; of a decoupled regime, the
     objective and then the stored value."""
 
-    args: tuple[AggregatorArgument, ...]
-    """The leaf factors and original structure of every other argument: a regime
-    function, a state, an action, the age or the period."""
+    args: tuple[tuple[ParameterName, FactorId], ...]
+    """The factor of every other argument: a regime function, a state, an action,
+    the age or the period."""
 
 
 @dataclass(frozen=True)

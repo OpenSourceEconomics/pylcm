@@ -35,12 +35,10 @@ from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
 from _lcm.bellman_compiler.frontend.aggregators import is_discounted_sum
 from _lcm.bellman_compiler.frontend.binding import Bound, bind, regime_probabilities
 from _lcm.bellman_compiler.frontend.context import ModelContext, NotRepresentable
-from _lcm.bellman_compiler.frontend.functions import ArgumentLeaf
 from _lcm.bellman_compiler.frontend.support import aggregation, unsupported
 from _lcm.bellman_compiler.ir import facts
 from _lcm.bellman_compiler.ir.graph import (
     Aggregator,
-    AggregatorArgument,
     BellmanIR,
     Factor,
     LoweringHooks,
@@ -4775,20 +4773,19 @@ def _params(*, shift: float) -> Params:
 
 def _argument_ir(
     *, mapping: bool, n_points: int, scope: tuple[VarName, ...]
-) -> tuple[BellmanIR, tuple[Step, ...]]:
+) -> tuple[BellmanIR, Step]:
     function = _Bundle(mapping=mapping)
     example = function(values=frozendict(), period=0, params=_params(shift=0.0))
-    leaves, treedef = jax.tree.flatten(example)
-    factors = tuple(
-        Factor(
-            id=f"k{i}",
-            kind="agg_arg",
-            source=f"bundle[{i}]",
-            scope=scope,
-            fn=ArgumentLeaf(function=function, index=i),
-            output=jax.ShapeDtypeStruct(value.shape, value.dtype),
-        )
-        for i, value in enumerate(leaves)
+    factor = Factor(
+        id="k0",
+        kind="agg_arg",
+        source="bundle",
+        scope=scope,
+        fn=function,
+        cell=tuple(
+            jax.ShapeDtypeStruct(leaf.shape, leaf.dtype)
+            for leaf in jax.tree.leaves(example)
+        ),
     )
     aggregator = Bound(
         fn=_use_bundle,
@@ -4810,7 +4807,7 @@ def _argument_ir(
                 )
             }
         ),
-        factors=factors,
+        factors=(factor,),
         states=scope,
         actions=(),
         axis_order=scope,
@@ -4818,18 +4815,10 @@ def _argument_ir(
         blocks=frozendict(),
         aggregator=Aggregator(
             fns=(aggregator,),
-            args=(
-                AggregatorArgument(
-                    name="bundle",
-                    factors=tuple(f.id for f in factors),
-                    treedef=treedef,
-                ),
-            ),
+            args=(("bundle", "k0"),),
         ),
     )
-    return ir, tuple(
-        Step(id=f.id, kind="build", inputs=(), axes=scope, detail=f) for f in factors
-    )
+    return ir, Step(id="k0", kind="build", inputs=(), axes=scope, detail=factor)
 
 
 def _context(*, ir: BellmanIR, grids: env.Grids, params: Params) -> EvalContext:
@@ -4848,7 +4837,7 @@ def _context(*, ir: BellmanIR, grids: env.Grids, params: Params) -> EvalContext:
 @pytest.mark.parametrize("mapping", [False, True])
 @pytest.mark.parametrize("scope", [(), ("state",)])
 @pytest.mark.parametrize("chunked", [False, True])
-def test_generic_argument_leaves_preserve_dtype_shape_and_runtime_parameters(
+def test_an_aggregators_argument_keeps_its_structure_dtypes_and_parameters(
     *,
     monkeypatch: pytest.MonkeyPatch,
     mapping: bool,
@@ -4858,35 +4847,26 @@ def test_generic_argument_leaves_preserve_dtype_shape_and_runtime_parameters(
     if chunked:
         monkeypatch.setattr(env, "EVAL_CHUNK", 4)
         monkeypatch.setattr(build, "EVAL_CHUNK", 4)
-    ir, steps = _argument_ir(mapping=mapping, n_points=6, scope=scope)
+    ir, build_step = _argument_ir(mapping=mapping, n_points=6, scope=scope)
+    factor = build_step.factor
+    assert factor is not None
     grid = jnp.arange(6, dtype=jnp.int32)
     for shift in (0.0, 5.0):
         ctx = _context(
             ir=ir, grids=frozendict({"state": grid}), params=_params(shift=shift)
         )
-        built = frozendict(
-            {
-                step.id: build.PRIMITIVE.impl(ctx=ctx, step=step, env=frozendict())
-                for step in steps
-            }
+        table = build.PRIMITIVE.impl(ctx=ctx, step=build_step, env=frozendict())
+        leaves = jax.tree.leaves(env.as_cells(table).value)
+        for leaf, one in zip(leaves, factor.cell, strict=True):
+            assert leaf.dtype == one.dtype
+            assert leaf.shape == ((6,) if scope else ()) + one.shape
+        assert build.PRIMITIVE.table_bytes(ir=ir, step=build_step) == sum(
+            leaf.size * leaf.dtype.itemsize for leaf in leaves
         )
-        for step in steps:
-            table = env.as_table(built[step.id])
-            factor = step.factor
-            assert factor is not None
-            assert factor.fn is not None
-            output = cast("jax.ShapeDtypeStruct", factor.output)
-            values = env.value_of(table)
-            assert values.dtype == output.dtype
-            assert values.shape == ((6,) if scope else ()) + output.shape
-            assert (
-                build.PRIMITIVE.table_bytes(ir=ir, step=step)
-                == values.size * values.dtype.itemsize
-            )
-            assert factor.fn.addresses == (("source", "shift"),)
         point = grid if scope else jnp.asarray(0, jnp.int32)
-        inputs = built | frozendict(
+        inputs = frozendict(
             {
+                "k0": table,
                 "u": tables.Table(jnp.asarray(7.0) + point, scope),
                 "ce": tables.Table(jnp.full(point.shape, 11.0), scope),
             }
@@ -4894,12 +4874,12 @@ def test_generic_argument_leaves_preserve_dtype_shape_and_runtime_parameters(
         step = Step(
             id="w",
             kind="koopmans",
-            inputs=("u", "ce", *(s.id for s in steps)),
+            inputs=("u", "ce", "k0"),
             axes=scope,
             detail=Koopmans(
                 utility=("u",),
                 continuation="ce",
-                args=frozendict({"bundle": tuple(s.id for s in steps)}),
+                args=frozendict({"bundle": "k0"}),
             ),
         )
         result = env.value_of(
@@ -4922,6 +4902,27 @@ def test_generic_argument_leaves_preserve_dtype_shape_and_runtime_parameters(
             np.testing.assert_array_equal(sliced_result, expected[2:4])
 
 
+def test_a_chunked_argument_fills_all_its_leaves_in_one_loop(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The function runs once per point, however many leaves it returns."""
+    monkeypatch.setattr(env, "EVAL_CHUNK", 4)
+
+    def cells(grid: IntND) -> ArgumentTree:
+        return env.evaluate_cells(
+            fn=_Bundle(mapping=True),
+            scope=("state",),
+            grids=frozendict({"state": grid}),
+            period=0,
+            params=_params(shift=0.0),
+        ).value
+
+    program = jax.make_jaxpr(cells)(jnp.arange(6, dtype=jnp.int32))
+
+    loops = [eqn for eqn in program.jaxpr.eqns if eqn.primitive.name == "scan"]
+    assert len(loops) == 1
+
+
 def _use_nested_bundle(
     *, utility: FloatND, CE: FloatND, bundle: ArgumentTree
 ) -> FloatND:
@@ -4939,13 +4940,11 @@ def _use_nested_bundle(
 def test_generic_aggregation_restores_empty_and_single_leaf_nested_containers(
     *, width: int, scope: tuple[VarName, ...]
 ) -> None:
-    example = ((), frozendict({"payload": (jnp.asarray(3.0),) if width else ()}))
-    leaves, treedef = jax.tree.flatten(example)
+    point = jnp.arange(3, dtype=float) if scope else jnp.asarray(0.0)
+    payload = (jnp.full(point.shape, 3.0),) if width else ()
     ir, _ = _argument_ir(mapping=False, n_points=3, scope=scope)
-    ids = tuple(f"k{i}" for i in range(len(leaves)))
     ir = dataclasses.replace(
         ir,
-        factors=(),
         aggregator=Aggregator(
             fns=(
                 Bound(
@@ -4956,24 +4955,23 @@ def test_generic_aggregation_restores_empty_and_single_leaf_nested_containers(
                     free=("utility", "CE", "bundle"),
                 ),
             ),
-            args=(AggregatorArgument(name="bundle", factors=ids, treedef=treedef),),
+            args=(("bundle", "k0"),),
         ),
     )
-    point = jnp.arange(3, dtype=float) if scope else jnp.asarray(0.0)
     inputs = frozendict(
         {
             "u": tables.Table(7.0 + point, scope),
             "ce": tables.Table(jnp.full(point.shape, 11.0), scope),
-            **{key: tables.Table(jnp.full(point.shape, 3.0), scope) for key in ids},
+            "k0": tables.Cells(((), frozendict({"payload": payload})), scope),
         }
     )
     step = Step(
         id="w",
         kind="koopmans",
-        inputs=("u", "ce", *ids),
+        inputs=("u", "ce", "k0"),
         axes=scope,
         detail=Koopmans(
-            utility=("u",), continuation="ce", args=frozendict({"bundle": ids})
+            utility=("u",), continuation="ce", args=frozendict({"bundle": "k0"})
         ),
     )
     ctx = _context(ir=ir, grids=frozendict({"state": point}), params=_params(shift=0.0))
@@ -4999,10 +4997,13 @@ def test_argument_memory_accounts_event_axes_without_changing_chunk_threshold(
             kind="agg_arg",
             source="arg",
             scope=("state",),
-            output=jax.ShapeDtypeStruct((event_width,), dtype),
+            cell=(
+                jax.ShapeDtypeStruct((event_width,), dtype),
+                jax.ShapeDtypeStruct((), "int32"),
+            ),
         )
         step = Step(id="arg", kind="build", inputs=(), axes=("state",), detail=factor)
-        cell_bytes = event_width * np.dtype(dtype).itemsize
+        cell_bytes = event_width * np.dtype(dtype).itemsize + 4
         assert build.PRIMITIVE.table_bytes(ir=ir, step=step) == points * cell_bytes
         expected_temp = 2 * points * cell_bytes if points == 3 else 8 * cell_bytes + 100
         assert (

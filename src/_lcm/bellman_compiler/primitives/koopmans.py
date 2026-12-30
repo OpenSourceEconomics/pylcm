@@ -1,9 +1,10 @@
 """koopmans: a Koopmans aggregator of the utility and the continuation.
 
 `W(utility, CE, ...)` over the step's axes, its other arguments read from tables the
-plan built. Each cell has scalar utility and continuation; other arguments retain
-their original pytree containers, leaf dtypes and event shapes. A regime that chooses
-with one aggregator and stores another evaluates both, on the `PROFILE` axis.
+plan built. The aggregator is called with one cell's values, as under GridSearch: the
+utility and the continuation as scalars, any other argument as its function returns it,
+a tuple or a mapping included. A regime that chooses with one aggregator and stores
+another evaluates both, on the `PROFILE` axis.
 """
 
 from typing import cast
@@ -15,12 +16,19 @@ from dags import get_free_arguments
 from _lcm.bellman_compiler.ir.graph import PROFILE, BellmanIR, VarName
 from _lcm.bellman_compiler.ir.steps import Koopmans, Step
 from _lcm.bellman_compiler.primitives import tables as tb
-from _lcm.bellman_compiler.primitives.env import Env, EnvTable, as_table, value_of
+from _lcm.bellman_compiler.primitives.env import (
+    Env,
+    EnvTable,
+    as_cells,
+    as_table,
+    value_of,
+)
 from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
     joint_axes,
 )
+from _lcm.typing import ArgumentTree
 from lcm.typing import ReferenceName, ValueND
 
 
@@ -30,17 +38,15 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     if not isinstance(detail, Koopmans) or aggregator is None:
         msg = f"koopmans step {step.id} needs its parts and the IR's aggregator"
         raise TypeError(msg)
+    utility = tb.add(
+        tables=tuple(as_table(env[i]) for i in detail.utility), order=ctx.order
+    )
+    continuation = as_table(env[detail.continuation])
     inputs = frozendict(
         {
-            ("utility", 0): tb.add(
-                tables=tuple(as_table(env[i]) for i in detail.utility), order=ctx.order
-            ),
-            ("CE", 0): as_table(env[detail.continuation]),
-            **{
-                (argument.name, i): as_table(env[ref])
-                for argument in aggregator.args
-                for i, ref in enumerate(detail.args[argument.name])
-            },
+            "utility": tb.Cells(value_of(utility), utility.axes),
+            "CE": tb.Cells(value_of(continuation), continuation.axes),
+            **{name: as_cells(env[ref]) for name, ref in detail.args.items()},
         }
     )
     axes = tuple(a for a in step.axes if a != PROFILE)
@@ -50,30 +56,14 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
         for fn in aggregator.fns
     )
 
-    def cell(values: frozendict[tuple[ReferenceName, int], ValueND]) -> ValueND:
+    def cell(values: frozendict[ReferenceName, ArgumentTree]) -> ValueND:
         """Return each aggregator's value at one cell; the one's alone if one."""
-        arguments = frozendict(
-            {
-                "utility": values[("utility", 0)],
-                "CE": values[("CE", 0)],
-                **{
-                    argument.name: jax.tree.unflatten(
-                        argument.treedef,
-                        tuple(
-                            values[(argument.name, i)]
-                            for i in range(len(argument.factors))
-                        ),
-                    )
-                    for argument in aggregator.args
-                },
-            }
-        )
         out = tuple(
             cast(
                 "ValueND",
                 fn(
                     ctx.params,
-                    **{name: arguments[name] for name in arguments if name in read},
+                    **{name: value for name, value in values.items() if name in read},
                 ),
             )
             for fn, read in zip(aggregator.fns, reads, strict=True)
@@ -86,7 +76,7 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
             {name: 0 if a in t.axes else None for name, t in inputs.items()}
         )
         over_axes = jax.vmap(over_axes, in_axes=(carried,))
-    w = over_axes(frozendict({name: value_of(t) for name, t in inputs.items()}))
+    w = over_axes(frozendict({name: t.value for name, t in inputs.items()}))
     if not ctx.ir.decoupled:
         return tb.Table(w, axes, None)
     # the aggregators' own axis comes out last

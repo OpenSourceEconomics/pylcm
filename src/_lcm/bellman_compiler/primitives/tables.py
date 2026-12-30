@@ -33,6 +33,7 @@ from _lcm.regime_building.ndimage import (
     _compute_pinned_index_and_weight,
 )
 from _lcm.regime_building.Q_and_F import QAndFParts
+from _lcm.typing import ArgumentTree
 from _lcm.zero_safe import (
     scaled_joint_weight,
     sum_in_value_order,
@@ -74,6 +75,17 @@ class Table:
 
     feas: BoolND | None = None
     """Where the values are feasible; None for everywhere."""
+
+
+@dataclass(frozen=True)
+class Cells:
+    """A structured value at every point: an aggregator's argument.
+
+    Every leaf of the tuple or mapping has the named axes first, then its own.
+    """
+
+    value: ArgumentTree
+    axes: Axes
 
 
 @dataclass(frozen=True)

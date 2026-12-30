@@ -43,7 +43,6 @@ from _lcm.bellman_compiler.frontend.context import (
     NotRepresentable,
 )
 from _lcm.bellman_compiler.frontend.functions import (
-    ArgumentLeaf,
     Composed,
     ComposedInputs,
     Feed,
@@ -67,7 +66,6 @@ from _lcm.bellman_compiler.ir.graph import (
     MEMBER,
     PROFILE,
     Aggregator,
-    AggregatorArgument,
     BellmanIR,
     EdgeExtension,
     Factor,
@@ -765,7 +763,7 @@ def _add(
     out_var: VarName | None = None,
     extend: EdgeExtension | None = None,
     facts: bool = True,
-    output: jax.ShapeDtypeStruct | None = None,
+    cell: tuple[jax.ShapeDtypeStruct, ...] = (),
 ) -> BellmanIR:
     """Return the IR with a factor over the full scope, built from one function."""
     factor = Factor(
@@ -779,7 +777,7 @@ def _add(
         facts=tuple(front.bodies[name].describe()) if facts else (),
         bodies=(name,),
         extend=extend,
-        output=output,
+        cell=cell,
     )
     return replace(
         ir,
@@ -933,32 +931,23 @@ def _aggregator(
         ir=ir,
         functions=frozendict({key: Argument(name) for name, key in inputs.items()}),
     )
-    args = []
-    for i, name in enumerate(names):
+    args = tuple((name, f"k{i}") for i, name in enumerate(names))
+    for name, fid in args:
         body = inputs.get(name, name)
-        spec = front.bodies[body].output
-        leaves = (
-            spec.leaves
-            if isinstance(spec, NodeShape)
-            else (jax.ShapeDtypeStruct((), spec),)
+        output = front.bodies[body].output
+        ir = _add(
+            front=front,
+            ir=ir,
+            fid=fid,
+            kind="agg_arg",
+            name=body,
+            source=name,
+            cell=(
+                output.leaves
+                if isinstance(output, NodeShape)
+                else (jax.ShapeDtypeStruct((), output),)
+            ),
         )
-        treedef = spec.treedef if isinstance(spec, NodeShape) else jax.tree.structure(0)
-        factors = tuple(
-            f"k{i}" if len(leaves) == 1 else f"k{i}:{j}" for j in range(len(leaves))
-        )
-        function = front.compose(vars=ir.vars, target=body)
-        for j, (fid, output) in enumerate(zip(factors, leaves, strict=True)):
-            ir = _add(
-                front=front,
-                ir=ir,
-                fid=fid,
-                kind="agg_arg",
-                name=body,
-                source=name if len(leaves) == 1 else f"{name}[{j}]",
-                fn=ArgumentLeaf(function=function, index=j),
-                output=output,
-            )
-        args.append(AggregatorArgument(name=name, factors=factors, treedef=treedef))
     lottery = (
         Lottery(
             ce=ce,
@@ -971,7 +960,7 @@ def _aggregator(
     )
     ir = replace(
         ir,
-        aggregator=Aggregator(fns=aggregators, args=tuple(args)),
+        aggregator=Aggregator(fns=aggregators, args=args),
         lottery=lottery,
         notes=(
             *ir.notes,
