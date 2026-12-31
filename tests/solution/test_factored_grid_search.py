@@ -29,6 +29,7 @@ import pytest
 from beartype.roar import BeartypeCallHintParamViolation
 from numpy.testing import assert_array_almost_equal as aaae
 
+import lcm
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
@@ -76,6 +77,7 @@ from _lcm.typing import ArgumentTree, EconFunctionArg
 from _lcm.zero_safe import scaled_lottery_mean
 from lcm import (
     AgeGrid,
+    AgeSpecializedFunction,
     Decoupled,
     DiscreteGrid,
     ExecutionConfig,
@@ -327,6 +329,7 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
         cases
         | _joint_transition_models()
         | _divorce_variant_models()
+        | _observed_shock_models()
         | _review_models()
         | _staged_models()
         | _aggregator_models()
@@ -435,6 +438,31 @@ def _divorce_variant_models() -> dict[str, Callable[[], ModelAndParams]]:
     }
 
 
+def _observed_shock_models() -> dict[str, Callable[[], ModelAndParams]]:
+    """Composition actions whose destinations draw shocks that the decision sees."""
+    divorces = ("one", "both", "two", "weight", "hidden", "own", "shared")
+    formations = (
+        "plain",
+        "divorce",
+        "shared",
+        "utility_reads",
+        "helper_reads",
+        "all_draw",
+        "couple_lacks",
+    )
+    return {
+        f"observed_divorce_{variant}": functools.partial(
+            fm.observed_divorce_model, variant
+        )
+        for variant in divorces
+    } | {
+        f"observed_formation_{variant}": functools.partial(
+            fm.observed_formation_model, variant
+        )
+        for variant in formations
+    }
+
+
 def _joint_transition_models() -> dict[str, Callable[[], ModelAndParams]]:
     cases: dict[str, Callable[[], ModelAndParams]] = {
         "joint_transition_couple": fm.joint_transition_couple_model
@@ -497,6 +525,7 @@ SIMULATED = (
     "many_actions",
     "mortality",
     "normal_mixture_ar1",
+    "observed_divorce_one",
     "off_grid_clip_state",
     "phased_law",
     "stages_linked",
@@ -861,6 +890,151 @@ def test_the_refusal_names_every_unsupported_action(
     )
 
 
+@lcm.categorical(ordered=False)
+class _PhaseFormationRegimes:
+    single_her: ScalarInt
+    single_him: ScalarInt
+    couple: ScalarInt
+    apart_her: ScalarInt
+    apart_him: ScalarInt
+
+
+@lcm.categorical(ordered=True)
+class _PhaseFormationBinary:
+    low: ScalarInt
+    high: ScalarInt
+
+
+def _phase_her_single() -> FloatND:
+    return jnp.asarray(4.0)
+
+
+def _phase_him_single() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _phase_her_apart() -> FloatND:
+    return jnp.asarray(4.5)
+
+
+def _phase_her_solve(*, eps: IntND, eta: IntND) -> FloatND:
+    return 2.0 + 2.0 * eps + 4.0 * eta
+
+
+def _phase_her_simulate(*, eps: IntND) -> FloatND:
+    return 4.0 + 2.0 * eps
+
+
+def _phase_him_couple() -> FloatND:
+    return jnp.asarray(7.0)
+
+
+def _phase_information_model(
+    *,
+    solver: GridSearch | FactoredGridSearch,
+    observe_eta: bool,
+    phased: bool,
+    unused_group: bool = False,
+) -> lcm.Model:
+    """Build a one-action couple with a phase-specific information requirement."""
+    her_utility = (
+        lcm.Phased(solve=_phase_her_solve, simulate=_phase_her_simulate)
+        if phased
+        else _phase_her_solve
+    )
+    group_shocks = (("eps_group", "eps"), ("eta_group", "eta"))
+    if unused_group:
+        group_shocks = (*group_shocks, ("unused_group", "unused"))
+    shocks = {
+        group: lcm_shocks.ShockGroup(
+            shocks={
+                shock: lcm_shocks.Discrete(
+                    categories=_PhaseFormationBinary, probs=(0.5, 0.5)
+                )
+            }
+        )
+        for group, shock in group_shocks
+    }
+    return lcm.Model(
+        n_periods=1,
+        regimes={
+            "single_her": lcm.Regime(
+                functions={"utility": _phase_her_single},
+                composition_action=lcm.CompositionAction(
+                    destinations={
+                        "self": lcm.Destination(
+                            regime="couple", role="her", projection={}
+                        )
+                    },
+                    rule=lcm.Consent(
+                        counterparty=lcm.Counterparty(
+                            regime="single_him", role="him", projection={}
+                        )
+                    ),
+                    observes=("eps", "eta") if observe_eta else ("eps",),
+                ),
+                solver=solver,
+            ),
+            "single_him": lcm.Regime(functions={"utility": _phase_him_single}),
+            "couple": lcm.Regime(
+                functions={
+                    "utility": lcm.CollectiveUtility(
+                        utilities={"her": her_utility, "him": _phase_him_couple},
+                        tie_order=("her", "him"),
+                    )
+                },
+                shocks=tuple(group for group, _ in group_shocks),
+                composition_action=lcm.CompositionAction(
+                    destinations={
+                        "her": lcm.Destination(regime="apart_her", projection={}),
+                        "him": lcm.Destination(regime="apart_him", projection={}),
+                    },
+                    rule=lcm.PCOnActions(),
+                ),
+            ),
+            "apart_her": lcm.Regime(functions={"utility": _phase_her_apart}),
+            "apart_him": lcm.Regime(functions={"utility": _phase_him_single}),
+        },
+        regime_id_class=_PhaseFormationRegimes,
+        initial_nodes=lcm.InitialNodes(by_period={0: ("single_her",)}),
+        edges={},
+        shocks=shocks,
+        execution_config=lcm.ExecutionConfig(device_memory_bytes=None),
+    )
+
+
+def _her_single_value(model: lcm.Model) -> np.ndarray:
+    values = model.solve(params={}, log_level="off").values
+    return np.asarray(values[0]["single_her"]).ravel()
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+@pytest.mark.parametrize("phased", [False, True])
+def test_formation_requires_the_couples_solve_information(
+    *, solver: GridSearch | FactoredGridSearch, phased: bool
+) -> None:
+    """A formed couple's solve policy cannot depend on an unobserved shock."""
+    with pytest.raises(
+        (RegimeInitializationError, UnsupportedModelError),
+        match=r"unobserved decision information.*eta",
+    ):
+        _her_single_value(
+            _phase_information_model(solver=solver, observe_eta=False, phased=phased)
+        )
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+@pytest.mark.parametrize("unused_group", [False, True])
+def test_formation_observes_only_information_used_by_the_couple(
+    *, solver: GridSearch | FactoredGridSearch, unused_group: bool
+) -> None:
+    """Observed participation gives 5.5; an unread group need not be observed."""
+    model = _phase_information_model(
+        solver=solver, observe_eta=True, phased=False, unused_group=unused_group
+    )
+    aaae(_her_single_value(model), [5.5], decimal=DECIMAL_PRECISION)
+
+
 @categorical(ordered=False)
 class _LeavingRegimeId:
     stay: ScalarInt
@@ -907,18 +1081,230 @@ def _model_of_leaving(*, observes: tuple[str, ...]) -> Model:
     )
 
 
-def test_observing_a_shock_only_the_destination_draws_is_refused() -> None:
-    """The destination's own problem integrates its draw out before the choice.
+@pytest.mark.parametrize(("observes", "expected"), [(("offer",), 0.5), ((), 0.0)])
+def test_the_choice_to_leave_uses_the_offer_it_observes(
+    *, observes: tuple[str, ...], expected: float
+) -> None:
+    """Staying gives 0 and the offer is -1 or 1 with equal probability.
 
-    `GridSearch` gives E max(0, offer) = 0.5 at the nodes -1 and 1. Choosing after
-    the expectation would give 0, so the factored solver refuses the regime. It
-    solves the same action when it does not observe the offer.
+    Observed, the offer is taken only when it is 1: E max(0, offer) = 0.5. Not
+    observed, the choice compares 0 with its mean: max(0, E offer) = 0.
     """
-    with pytest.raises(UnsupportedModelError, match=r"observes \('offer',\)"):
-        _model_of_leaving(observes=("offer",))
-    unseen = _model_of_leaving(observes=())
-    values = unseen.solve(params={}, log_level="off").values
-    aaae(np.asarray(values[0]["stay"]).ravel(), [0.0], decimal=DECIMAL_PRECISION)
+    model = _model_of_leaving(observes=observes)
+    values = model.solve(params={}, log_level="off").values
+    aaae(np.asarray(values[0]["stay"]).ravel(), [expected], decimal=DECIMAL_PRECISION)
+
+
+@categorical(ordered=False)
+class _DepartureRegimeId:
+    stay: ScalarInt
+    leave: ScalarInt
+    end: ScalarInt
+
+
+@categorical(ordered=True)
+class _Barrier:
+    open: ScalarInt
+    closed: ScalarInt
+
+
+def _standard_normals(*names: str) -> lcm_shocks.ShockGroup:
+    """Independent standard normals, each with the nodes -1 and 1."""
+    return lcm_shocks.ShockGroup(
+        shocks={name: lcm_shocks.Normal(mu=0.0, sigma=1.0) for name in names},
+        nodes=lcm_shocks.Product(
+            **{name: lcm_shocks.GaussHermite(n=2) for name in names}
+        ),
+        order=names,
+    )
+
+
+def _solve_departure(
+    *,
+    solver: Solver,
+    stay: Regime,
+    leave: Regime,
+    shocks: Mapping[str, lcm_shocks.ShockGroup],
+    params: UserParams | None = None,
+) -> np.ndarray:
+    """Return the first period's value of `stay`, which may leave for `leave`."""
+    model = Model(
+        ages=AgeGrid(exact_values=(0, 1)),
+        regimes={
+            "stay": dataclasses.replace(stay, solver=solver),
+            "leave": leave,
+            "end": Regime(functions={"utility": _outside_utility}),
+        },
+        regime_id_class=_DepartureRegimeId,
+        initial_nodes=InitialNodes(by_age={0: ("stay",)}),
+        edges={"stay": {"end": 0}, "leave": {"end": 0}},
+        shocks=shocks,
+    )
+    solution = model.solve(
+        params={"discount_factor": 1.0, **(params or {})}, log_level="off"
+    )
+    return np.asarray(solution.values[0]["stay"]).ravel()
+
+
+def _departure(
+    *, observes: tuple[str, ...] = (), available: Callable[..., BoolND] | None = None
+) -> CompositionAction:
+    return CompositionAction(
+        destinations={"self": Destination(regime="leave", projection={})},
+        rule=PCOnActions(),
+        observes=observes,
+        available=available,
+    )
+
+
+def _ignores_the_weather(*, weather: FloatND) -> FloatND:
+    return 0.0 * weather
+
+
+def test_a_shock_group_the_decision_sees_in_part_is_refused() -> None:
+    """`stay` reads `weather` only; `offer` of the same group stays hidden from it."""
+    with pytest.raises(UnsupportedModelError, match=r"sees only .*'weather'.*'offers'"):
+        _solve_departure(
+            solver=FactoredGridSearch(),
+            stay=Regime(
+                functions={"utility": _ignores_the_weather},
+                shocks=("offers",),
+                composition_action=_departure(),
+            ),
+            leave=Regime(functions={"utility": _offered_utility}, shocks=("offers",)),
+            shocks={"offers": _standard_normals("weather", "offer")},
+        )
+
+
+def _barrier_is_open(*, barrier: DiscreteState) -> BoolND:
+    return barrier == _Barrier.open
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+def test_an_infeasible_shock_of_probability_zero_leaves_the_offer_open(
+    solver: Solver,
+) -> None:
+    """The barrier is never closed, so the value is E max(0, offer) = 0.5."""
+    value = _solve_departure(
+        solver=solver,
+        stay=Regime(
+            functions={"utility": _outside_utility},
+            composition_action=_departure(observes=("offer",)),
+        ),
+        leave=Regime(
+            functions={"utility": _offered_utility},
+            constraints={"open": _barrier_is_open},
+            shocks=("offers", "barriers"),
+        ),
+        shocks={
+            "offers": _standard_normals("offer"),
+            "barriers": lcm_shocks.ShockGroup(
+                shocks={
+                    "barrier": lcm_shocks.Discrete(
+                        categories=_Barrier, probs=jnp.array([1.0, 0.0])
+                    )
+                }
+            ),
+        },
+    )
+    aaae(value, [0.5], decimal=DECIMAL_PRECISION)
+
+
+def _offer_is_finite(*, offer: FloatND) -> BoolND:
+    return jnp.isfinite(offer)
+
+
+def _by_offer(*, listens: BoolND) -> BoolND:
+    return listens
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+@pytest.mark.parametrize("age_specialized", [False, True])
+def test_a_decision_sees_a_shock_that_a_helper_of_its_rule_reads(
+    *, solver: Solver, age_specialized: bool
+) -> None:
+    """`available` reads the offer through `listens`: E max(0, offer) = 0.5."""
+    value = _solve_departure(
+        solver=solver,
+        stay=Regime(
+            functions={
+                "utility": _outside_utility,
+                "listens": AgeSpecializedFunction(
+                    build=lambda _age: _offer_is_finite, signature=lambda _age: 0
+                )
+                if age_specialized
+                else _offer_is_finite,
+            },
+            shocks=("offers",),
+            composition_action=_departure(available=_by_offer),
+        ),
+        leave=Regime(functions={"utility": _offered_utility}, shocks=("offers",)),
+        shocks={"offers": _standard_normals("offer")},
+    )
+    aaae(value, [0.5], decimal=DECIMAL_PRECISION)
+
+
+def _never(*, offer: FloatND) -> BoolND:
+    return jnp.zeros_like(offer, dtype=bool)
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+def test_a_rule_reads_the_helper_of_its_own_age(solver: Solver) -> None:
+    """Leaving is open at age 0 only: E max(0, offer) = 0.5 there, and 0 later.
+
+    The rule is the only reader of the age-specialized helper.
+    """
+    model = Model(
+        ages=AgeGrid(exact_values=(0, 1, 2, 3)),
+        regimes={
+            "stay": Regime(
+                functions={
+                    "utility": _outside_utility,
+                    "listens": AgeSpecializedFunction(
+                        build=lambda age: _offer_is_finite if age == 0 else _never,
+                        signature=lambda age: age == 0,
+                    ),
+                },
+                shocks=("offers",),
+                composition_action=_departure(available=_by_offer),
+                solver=solver,
+            ),
+            "leave": Regime(
+                functions={"utility": _offered_utility}, shocks=("offers",)
+            ),
+            "end": Regime(functions={"utility": _outside_utility}),
+        },
+        regime_id_class=_DepartureRegimeId,
+        initial_nodes=InitialNodes(by_age={0: ("stay",)}),
+        edges={"stay": {"stay": (0, 1), "end": 2}, "leave": {"end": (0, 1, 2)}},
+        shocks={"offers": _standard_normals("offer")},
+    )
+    values = model.solve(params={"discount_factor": 1.0}, log_level="off").values
+    aaae(
+        np.array([np.asarray(values[period]["stay"]).item() for period in range(3)]),
+        [0.5, 0.0, 0.0],
+        decimal=DECIMAL_PRECISION,
+    )
+
+
+def test_an_invalid_law_of_a_shock_only_the_destination_draws_is_reported() -> None:
+    """The offer's standard deviation is negative."""
+    with pytest.raises(ShockDeclarationError, match="invalid or unresolved"):
+        _solve_departure(
+            solver=FactoredGridSearch(),
+            stay=Regime(
+                functions={"utility": _outside_utility},
+                composition_action=_departure(observes=("offer",)),
+            ),
+            leave=Regime(functions={"utility": _offered_utility}, shocks=("offers",)),
+            shocks={
+                "offers": lcm_shocks.ShockGroup(
+                    shocks={"offer": lcm_shocks.Normal(mu=0.0)},
+                    nodes=lcm_shocks.Product(offer=lcm_shocks.GaussHermite(n=2)),
+                )
+            },
+            params={"offers": {"offer__sigma": -1.0}},
+        )
 
 
 def test_a_composition_action_into_another_stage_is_refused() -> None:
@@ -1231,13 +1617,6 @@ def test_period_signature_is_keyed_by_function_name() -> None:
     assert first != signature(("a", "first"), ("z", "second"))
 
 
-def _shared_shock(build: SolverBuildContext) -> SolverBuildContext:
-    regimes = dict(build.user_regimes)
-    for name in ("couple", "single_her"):
-        regimes[name] = dataclasses.replace(regimes[name], shocks=("risk",))
-    return dataclasses.replace(build, user_regimes=frozendict(regimes))
-
-
 def _gated_destination(build: SolverBuildContext) -> SolverBuildContext:
     gated = _captured_builds(fm.gated_edge_model)["alive"].laws["alive"]
     assert gated.gated_edges
@@ -1253,10 +1632,9 @@ def _gated_destination(build: SolverBuildContext) -> SolverBuildContext:
             "sharded states",
         ),
         (lambda b: dataclasses.replace(b, action_partitions=2), "action partitions"),
-        (_shared_shock, "shares the shock group"),
         (_gated_destination, "edges are gated"),
     ],
-    ids=["sharded_states", "action_partitions", "shared_shock", "gated_destination"],
+    ids=["sharded_states", "action_partitions", "gated_destination"],
 )
 def test_declaration_refusals_need_no_second_device(
     *, change: Callable[[SolverBuildContext], SolverBuildContext], match: str

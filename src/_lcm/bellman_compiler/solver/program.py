@@ -40,6 +40,7 @@ from _lcm.bellman_compiler.solver.admission import (
 from _lcm.bellman_compiler.solver.composition import (
     Built,
     SolveGrids,
+    observed_expectation,
     root_weights,
 )
 from _lcm.bellman_compiler.solver.composition import build as build_composition
@@ -555,6 +556,14 @@ class LazyGroupProgram:
             states=frozendict(grids),
         )
         if compiled.composition is not None:
+            for destination in compiled.composition.destinations:
+                invalid |= self._law_invalid(
+                    ctx=destination,
+                    period=period,
+                    age=age,
+                    flat_params=flat_params,
+                    states=frozendict(),
+                )
             value = _composed_value(
                 built=compiled.composition,
                 period=period,
@@ -620,11 +629,16 @@ def _composed_value(
     solve_grids: SolveGrids,
 ) -> FloatND:
     """Return the root's value under its composition action's rule."""
-    values, defined = built.answer(
+    params = Params(flat=flat_params)
+    values, defined = observed_expectation(
+        answer=built.answer(
+            period=period,
+            v_next=next_regime_to_V_arr,
+            flat_params=flat_params,
+            solve_grids=solve_grids,
+        ),
         period=period,
-        v_next=next_regime_to_V_arr,
-        flat_params=flat_params,
-        solve_grids=solve_grids,
+        params=params,
     )
     ir = built.root.ir
     if CURRENT_DRAW in ir.keep:
@@ -632,13 +646,13 @@ def _composed_value(
             root=built.root,
             period=period,
             solve_grids=solve_grids,
-            params=Params(flat=flat_params),
+            params=params,
         )
         value = composition_expectation(
             values=values,
             defined=defined,
             weights=weights,
-            n_states=len(ir.states),
+            axis=len(ir.states),
         )
     else:
         value = jnp.where(defined[..., None], values, -jnp.inf)

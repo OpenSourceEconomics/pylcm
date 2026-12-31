@@ -1427,7 +1427,10 @@ def test_leaf_composition_action_projection_does_not_capture_a_dag() -> None:
     builder = cast(
         "_QueryGraphBuilder",
         SimpleNamespace(
-            contexts={"owner": SimpleNamespace(functions={"unrelated": _wealth})},
+            period=0,
+            contexts={
+                "owner": SimpleNamespace(functions=frozendict({"unrelated": _wealth}))
+            },
             canonical_regimes={
                 "owner": SimpleNamespace(
                     regime_params_template=frozendict({"projection": frozendict({})})
@@ -1455,7 +1458,10 @@ def test_destination_projection_keeps_computed_inputs_and_parameter_aliases() ->
     builder = cast(
         "_QueryGraphBuilder",
         SimpleNamespace(
-            contexts={"owner": SimpleNamespace(functions={"resources": resources})},
+            period=0,
+            contexts={
+                "owner": SimpleNamespace(functions=frozendict({"resources": resources}))
+            },
             canonical_regimes={
                 "owner": SimpleNamespace(
                     regime_params_template=frozendict({"projection": frozendict({})})
@@ -1476,7 +1482,8 @@ def test_callable_composition_action_projection_keeps_fingerprint_admission() ->
     builder = cast(
         "_QueryGraphBuilder",
         SimpleNamespace(
-            contexts={"owner": SimpleNamespace(functions={})},
+            period=0,
+            contexts={"owner": SimpleNamespace(functions=frozendict({}))},
             canonical_regimes={
                 "owner": SimpleNamespace(
                     regime_params_template=frozendict({"projection": frozendict({})})
@@ -1503,8 +1510,10 @@ def _two_owner_builder(
     return cast(
         "_QueryGraphBuilder",
         SimpleNamespace(
+            period=0,
             contexts={
-                owner: SimpleNamespace(functions={}) for owner in ("first", "second")
+                owner: SimpleNamespace(functions=frozendict({}))
+                for owner in ("first", "second")
             },
             canonical_regimes={
                 owner: SimpleNamespace(
@@ -2646,3 +2655,149 @@ def test_counterparty_projection_readers_need_the_source_state_role() -> None:
     ):
         _household(newlywed=True, enable_jit=False, counterparty_wealth=_untyped_wealth)
     _household(newlywed=True, enable_jit=False)
+
+
+@categorical(ordered=False)
+class _CourtshipRegimeId:
+    her: ScalarInt
+    him: ScalarInt
+    couple: ScalarInt
+    apart_her: ScalarInt
+    apart_him: ScalarInt
+
+
+@categorical(ordered=True)
+class _JobOffer:
+    low: ScalarInt
+    high: ScalarInt
+
+
+def _offer_probs(*, wealth: ContinuousState) -> FloatND:
+    return jnp.stack([1.0 - wealth, wealth], axis=-1)
+
+
+def _same_wealth(*, wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _swapped_wealth(*, wealth: ContinuousState) -> ContinuousState:
+    return 1.0 - wealth
+
+
+def _constant_utility(value: float) -> Callable[..., FloatND]:
+    def utility(*, wealth: ContinuousState) -> FloatND:
+        return jnp.full_like(wealth, value)
+
+    return utility
+
+
+def _constant_utility_seeing_the_offer(value: float) -> Callable[..., FloatND]:
+    def utility(*, wealth: ContinuousState, offer: DiscreteState) -> FloatND:
+        return jnp.full_like(wealth, value) + 0.0 * offer
+
+    return utility
+
+
+def _offer_utility(*, wealth: ContinuousState, offer: DiscreteState) -> FloatND:
+    return -1.0 + 4.0 * offer + 0.0 * wealth
+
+
+def _courtship(
+    *, drawn_by: str, after_divorce: Callable[..., ContinuousState]
+) -> Model:
+    """She forms a couple that observes the offer she gets after a divorce.
+
+    The couple does not draw the offer. It is high with a probability equal to
+    wealth. `drawn_by` names the regime that draws it when the couple is formed.
+    """
+
+    def single(
+        *, name: str, value: float, action: CompositionAction | None = None
+    ) -> Regime:
+        return Regime(
+            states={"wealth": wealth},
+            functions={
+                "utility": _constant_utility_seeing_the_offer(value)
+                if name == drawn_by
+                else _constant_utility(value)
+            },
+            shocks=("offers",) if name == drawn_by else (),
+            composition_action=action,
+        )
+
+    wealth = LinSpacedGrid(start=0.1, stop=0.9, n_points=2)
+    same = {"wealth": _same_wealth}
+    formation = CompositionAction(
+        destinations={
+            "self": Destination(regime="couple", role="her", projection=same)
+        },
+        rule=Consent(
+            counterparty=Counterparty(regime="him", role="him", projection=same)
+        ),
+        observes=("offer",),
+    )
+    divorce = CompositionAction(
+        destinations={
+            member: Destination(
+                regime=f"apart_{member}", projection={"wealth": after_divorce}
+            )
+            for member in ("her", "him")
+        },
+        rule=PCOnActions(),
+        observes=("offer",),
+    )
+    return Model(
+        n_periods=1,
+        regimes={
+            "her": single(name="her", value=-5.0, action=formation),
+            "him": single(name="him", value=-10.0),
+            "couple": Regime(
+                states={"wealth": wealth},
+                functions={
+                    "utility": CollectiveUtility(
+                        utilities={
+                            "her": _constant_utility(1.0),
+                            "him": _constant_utility(1.0),
+                        },
+                        tie_order=("her", "him"),
+                    )
+                },
+                composition_action=divorce,
+            ),
+            "apart_her": Regime(
+                states={"wealth": wealth},
+                functions={"utility": _offer_utility},
+                shocks=("offers",),
+            ),
+            "apart_him": single(name="apart_him", value=-10.0),
+        },
+        regime_id_class=_CourtshipRegimeId,
+        initial_nodes=InitialNodes(by_period={0: ("her", "him")}),
+        edges={},
+        shocks={
+            "offers": ShockGroup(
+                shocks={"offer": Discrete(categories=_JobOffer, probs=_offer_probs)}
+            )
+        },
+    )
+
+
+@pytest.mark.parametrize("drawn_by", ["her", "him"])
+def test_a_formed_couple_sees_the_offer_of_the_single_who_forms_it(
+    drawn_by: str,
+) -> None:
+    """She marries unless the offer is high: the value is 1 - 6 * wealth."""
+    model = _courtship(drawn_by=drawn_by, after_divorce=_same_wealth)
+    values = model.solve(params={}, log_level="off").values
+    np.testing.assert_array_almost_equal(
+        np.asarray(values[0]["her"]).ravel(), [0.4, -4.4], decimal=DECIMAL_PRECISION
+    )
+
+
+@pytest.mark.parametrize("drawn_by", ["her", "him"])
+def test_a_couple_cannot_see_an_offer_whose_law_changes_at_divorce(
+    drawn_by: str,
+) -> None:
+    """One draw serves the single and the divorced woman, so its law must agree."""
+    with pytest.raises(ShockDeclarationError, match=r"'offer'.*'apart_her'.*'wealth'"):
+        _courtship(drawn_by=drawn_by, after_divorce=_swapped_wealth)

@@ -5,6 +5,26 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `FactoredGridSearch` solves composition actions that see a destination's shocks
+
+- A composition action may observe a shock that only its destinations draw, and a regime
+  and its destinations may draw the same shock group. Before, `FactoredGridSearch`
+  refused both.
+
+### Fix: a formed couple sees the same draw as the single who forms it
+
+- `GridSearch` returned a wrong value where a couple formed by `Consent` observes a
+  shock that only its destination draws, and the single who forms the couple sees that
+  shock too. The couple got a second, independent draw. It now sees the single's.
+- Such a model is refused when it is built if the shock's law can differ between the
+  regimes that draw it, for example because it reads a state that a divorce changes.
+
+### Fix: a composition action may read an age-specialized function
+
+- A model whose composition action reads an `AgeSpecializedFunction` through `functions`
+  could not be built, or `GridSearch` stopped with a `KeyError`. It is now solved, with
+  the function of each age.
+
 ### `FactoredGridSearch` takes your own Koopmans aggregator
 
 - A regime's `koopmans_aggregator` can now be any function, and it can be `Phased` or

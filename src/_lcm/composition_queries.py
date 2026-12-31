@@ -42,6 +42,7 @@ from _lcm.policy_queries import (
     gated_query_targets,
 )
 from _lcm.query_information import default_chunk_size
+from _lcm.regime_building.age_normalization import resolve_periodized_nodes
 from _lcm.regime_building.collective import landing_member_index
 from _lcm.renegotiation import (
     ClippedDefault,
@@ -50,10 +51,16 @@ from _lcm.renegotiation import (
     RenegotiationQueries,
     TransferQueries,
 )
+from _lcm.shock_registry import ShockBinding
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.solution.grid_search import GridSearch
 from _lcm.time import landing_step, period_of_step
-from _lcm.typing import PytreeValue, QualifiedName, QueryKey
+from _lcm.typing import (
+    EconFunctionsMapping,
+    PytreeValue,
+    QualifiedName,
+    QueryKey,
+)
 from _lcm.utils.containers import by_position, in_message_order, unique_in_order
 from _lcm.utils.functools import (
     ComposedProjection,
@@ -691,6 +698,10 @@ class _QueryGraphBuilder:
         when the model's function is bound unchanged (see `_BoundGraph.declared`).
         """
         context = self.contexts[owner]
+        functions = cast(
+            "EconFunctionsMapping",
+            resolve_periodized_nodes(mapping=context.functions, period=self.period),
+        )
         # A projection returns one state value. Preserve the identity of a
         # leaf function so that it does not capture an unrelated helper DAG.
         renamed = _rename_params_to_qnames(
@@ -702,10 +713,10 @@ class _QueryGraphBuilder:
         combined = renamed
         if not inspect.isfunction(renamed) or (
             inspect.signature(renamed).parameters.keys()
-            & (context.functions.keys() | {"_lcm_composition_result"})
+            & (functions.keys() | {"_lcm_composition_result"})
         ):
             combined = concatenate_functions(
-                functions={**context.functions, "_lcm_composition_result": renamed},
+                functions={**functions, "_lcm_composition_result": renamed},
                 targets="_lcm_composition_result",
                 enforce_signature=False,
                 set_annotations=True,
@@ -2329,6 +2340,84 @@ def _projection_identity(
     )
 
 
+def _validate_copied_observations(
+    *,
+    nodes: frozendict[QueryKey, QueryNode],
+    node: QueryNode,
+    period: int,
+    declared: frozendict[int, tuple[Callable[..., PytreeValue], Hashable]],
+) -> None:
+    """Prove one law for every observed shock whose draw a query takes from its caller.
+
+    The caller draws the shock itself or observes it at a destination of its own. The
+    law there and at the query's destination must be the same functions, reading only
+    parameters and states that every landing keeps at the root's value.
+    """
+    caller = nodes[node.ancestors[-1]]
+    root = nodes[node.ancestors[0]]
+    seen = (
+        node.read.policy_information
+        & node.read.price_information
+        & caller.read.policy_information
+    )
+    caller_plan = caller.context.current_iid_plans.get(period)
+    drawn = {
+        name: binding
+        for name, binding, _ in (() if caller_plan is None else caller_plan.bindings)
+    }
+    for group in in_message_order(node.observation_sources):
+        producer = nodes[node.observation_sources[group]]
+        landings = [(producer, _group_binding(node=producer, group=group))]
+        shocks = seen & frozenset(landings[0][1].group.shocks)
+        if not shocks:
+            continue
+        own = drawn.get(group)
+        if own is None:
+            origin = nodes[caller.observation_sources[group]]
+            own = _group_binding(node=origin, group=group)
+            if (
+                _observation_context_difference(
+                    source=origin,
+                    target=producer,
+                    group=group,
+                    shocks=shocks,
+                    period=period,
+                    declared=declared,
+                )
+                is None
+            ):
+                continue
+            landings.append((origin, own))
+        for landing, binding in landings:
+            validate_observed_laws(
+                source=root.read.target,
+                target=landing.read.target,
+                physical_inputs=shocks,
+                source_physical_inputs=shocks,
+                projection=landing.read.projection,
+                source_bindings=frozendict({group: own}),
+                target_bindings=frozendict({group: binding}),
+                source_domains=frozendict(
+                    root.context.user_regimes_at(period=period)[root.read.target].states
+                ),
+                target_domains=frozendict(
+                    landing.context.user_regimes_at(period=period)[
+                        landing.read.target
+                    ].states
+                ),
+            )
+
+
+def _group_binding(*, node: QueryNode, group: ShockGroupName) -> ShockBinding:
+    """Return the law of a group that a query's regime draws."""
+    plan = node.context.current_iid_plans[node.read.period]
+    if plan is None:
+        raise RegimeInitializationError(
+            "An observed shock requires its producing law plan."
+        )
+    return next(binding for name, binding, _ in plan.bindings if name == group)
+
+
 def _validate_query_projection_bindings(
     *,
     nodes: frozendict[QueryKey, QueryNode],
@@ -2360,6 +2449,9 @@ def _validate_query_projection_bindings(
             target_domains=frozendict(
                 node.context.user_regimes_at(period=period)[node.read.target].states
             ),
+        )
+        _validate_copied_observations(
+            nodes=nodes, node=node, period=period, declared=declared
         )
         for group in in_message_order(parent.observation_sources):
             origin = nodes[parent.observation_sources[group]]
