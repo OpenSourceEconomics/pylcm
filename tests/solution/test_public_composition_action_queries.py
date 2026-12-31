@@ -1427,7 +1427,10 @@ def test_leaf_composition_action_projection_does_not_capture_a_dag() -> None:
     builder = cast(
         "_QueryGraphBuilder",
         SimpleNamespace(
-            contexts={"owner": SimpleNamespace(functions={"unrelated": _wealth})},
+            period=0,
+            contexts={
+                "owner": SimpleNamespace(functions=frozendict({"unrelated": _wealth}))
+            },
             canonical_regimes={
                 "owner": SimpleNamespace(
                     regime_params_template=frozendict({"projection": frozendict({})})
@@ -1455,7 +1458,10 @@ def test_destination_projection_keeps_computed_inputs_and_parameter_aliases() ->
     builder = cast(
         "_QueryGraphBuilder",
         SimpleNamespace(
-            contexts={"owner": SimpleNamespace(functions={"resources": resources})},
+            period=0,
+            contexts={
+                "owner": SimpleNamespace(functions=frozendict({"resources": resources}))
+            },
             canonical_regimes={
                 "owner": SimpleNamespace(
                     regime_params_template=frozendict({"projection": frozendict({})})
@@ -1476,7 +1482,8 @@ def test_callable_composition_action_projection_keeps_fingerprint_admission() ->
     builder = cast(
         "_QueryGraphBuilder",
         SimpleNamespace(
-            contexts={"owner": SimpleNamespace(functions={})},
+            period=0,
+            contexts={"owner": SimpleNamespace(functions=frozendict({}))},
             canonical_regimes={
                 "owner": SimpleNamespace(
                     regime_params_template=frozendict({"projection": frozendict({})})
@@ -1503,8 +1510,10 @@ def _two_owner_builder(
     return cast(
         "_QueryGraphBuilder",
         SimpleNamespace(
+            period=0,
             contexts={
-                owner: SimpleNamespace(functions={}) for owner in ("first", "second")
+                owner: SimpleNamespace(functions=frozendict({}))
+                for owner in ("first", "second")
             },
             canonical_regimes={
                 owner: SimpleNamespace(

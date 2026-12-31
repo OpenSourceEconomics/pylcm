@@ -29,6 +29,7 @@ import pytest
 from beartype.roar import BeartypeCallHintParamViolation
 from numpy.testing import assert_array_almost_equal as aaae
 
+import lcm
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
@@ -887,6 +888,151 @@ def test_the_refusal_names_every_unsupported_action(
         "'first' declares off_grid='raise' (needs GridSearch's landing counts); "
         "'second' declares off_grid='raise' (needs GridSearch's landing counts)"
     )
+
+
+@lcm.categorical(ordered=False)
+class _PhaseFormationRegimes:
+    single_her: ScalarInt
+    single_him: ScalarInt
+    couple: ScalarInt
+    apart_her: ScalarInt
+    apart_him: ScalarInt
+
+
+@lcm.categorical(ordered=True)
+class _PhaseFormationBinary:
+    low: ScalarInt
+    high: ScalarInt
+
+
+def _phase_her_single() -> FloatND:
+    return jnp.asarray(4.0)
+
+
+def _phase_him_single() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _phase_her_apart() -> FloatND:
+    return jnp.asarray(4.5)
+
+
+def _phase_her_solve(*, eps: IntND, eta: IntND) -> FloatND:
+    return 2.0 + 2.0 * eps + 4.0 * eta
+
+
+def _phase_her_simulate(*, eps: IntND) -> FloatND:
+    return 4.0 + 2.0 * eps
+
+
+def _phase_him_couple() -> FloatND:
+    return jnp.asarray(7.0)
+
+
+def _phase_information_model(
+    *,
+    solver: GridSearch | FactoredGridSearch,
+    observe_eta: bool,
+    phased: bool,
+    unused_group: bool = False,
+) -> lcm.Model:
+    """Build a one-action couple with a phase-specific information requirement."""
+    her_utility = (
+        lcm.Phased(solve=_phase_her_solve, simulate=_phase_her_simulate)
+        if phased
+        else _phase_her_solve
+    )
+    group_shocks = (("eps_group", "eps"), ("eta_group", "eta"))
+    if unused_group:
+        group_shocks = (*group_shocks, ("unused_group", "unused"))
+    shocks = {
+        group: lcm_shocks.ShockGroup(
+            shocks={
+                shock: lcm_shocks.Discrete(
+                    categories=_PhaseFormationBinary, probs=(0.5, 0.5)
+                )
+            }
+        )
+        for group, shock in group_shocks
+    }
+    return lcm.Model(
+        n_periods=1,
+        regimes={
+            "single_her": lcm.Regime(
+                functions={"utility": _phase_her_single},
+                composition_action=lcm.CompositionAction(
+                    destinations={
+                        "self": lcm.Destination(
+                            regime="couple", role="her", projection={}
+                        )
+                    },
+                    rule=lcm.Consent(
+                        counterparty=lcm.Counterparty(
+                            regime="single_him", role="him", projection={}
+                        )
+                    ),
+                    observes=("eps", "eta") if observe_eta else ("eps",),
+                ),
+                solver=solver,
+            ),
+            "single_him": lcm.Regime(functions={"utility": _phase_him_single}),
+            "couple": lcm.Regime(
+                functions={
+                    "utility": lcm.CollectiveUtility(
+                        utilities={"her": her_utility, "him": _phase_him_couple},
+                        tie_order=("her", "him"),
+                    )
+                },
+                shocks=tuple(group for group, _ in group_shocks),
+                composition_action=lcm.CompositionAction(
+                    destinations={
+                        "her": lcm.Destination(regime="apart_her", projection={}),
+                        "him": lcm.Destination(regime="apart_him", projection={}),
+                    },
+                    rule=lcm.PCOnActions(),
+                ),
+            ),
+            "apart_her": lcm.Regime(functions={"utility": _phase_her_apart}),
+            "apart_him": lcm.Regime(functions={"utility": _phase_him_single}),
+        },
+        regime_id_class=_PhaseFormationRegimes,
+        initial_nodes=lcm.InitialNodes(by_period={0: ("single_her",)}),
+        edges={},
+        shocks=shocks,
+        execution_config=lcm.ExecutionConfig(device_memory_bytes=None),
+    )
+
+
+def _her_single_value(model: lcm.Model) -> np.ndarray:
+    values = model.solve(params={}, log_level="off").values
+    return np.asarray(values[0]["single_her"]).ravel()
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+@pytest.mark.parametrize("phased", [False, True])
+def test_formation_requires_the_couples_solve_information(
+    *, solver: GridSearch | FactoredGridSearch, phased: bool
+) -> None:
+    """A formed couple's solve policy cannot depend on an unobserved shock."""
+    with pytest.raises(
+        (RegimeInitializationError, UnsupportedModelError),
+        match=r"unobserved decision information.*eta",
+    ):
+        _her_single_value(
+            _phase_information_model(solver=solver, observe_eta=False, phased=phased)
+        )
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+@pytest.mark.parametrize("unused_group", [False, True])
+def test_formation_observes_only_information_used_by_the_couple(
+    *, solver: GridSearch | FactoredGridSearch, unused_group: bool
+) -> None:
+    """Observed participation gives 5.5; an unread group need not be observed."""
+    model = _phase_information_model(
+        solver=solver, observe_eta=True, phased=False, unused_group=unused_group
+    )
+    aaae(_her_single_value(model), [5.5], decimal=DECIMAL_PRECISION)
 
 
 @categorical(ordered=False)

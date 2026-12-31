@@ -99,6 +99,7 @@ from lcm.typing import (
     UserFunction,
     ValueND,
 )
+lazy from _lcm.model_graph import _composition_action_is_statically_unavailable
 
 # the prefix of the source's states inside a destination's sub-problem
 SOURCE = "source__"
@@ -365,7 +366,9 @@ def _shock_rows(ctx: ModelContext) -> tuple[ShockRows, ...]:
     )
 
 
-def _shocks_read(*, build: SolverBuildContext, period: int) -> tuple[ShockName, ...]:
+def _shocks_read(
+    *, build: SolverBuildContext, period: int, include_rule: bool = True
+) -> tuple[ShockName, ...]:
     """Return the shocks a regime draws that its problem or its rule reads.
 
     A decision on the composition sees them without naming them in `observes`, as in
@@ -376,7 +379,9 @@ def _shocks_read(*, build: SolverBuildContext, period: int) -> tuple[ShockName, 
     if plan is None:
         return ()
     declared = composition_action_functions(
-        declaration=build.user_regimes[build.regime_name].composition_action,
+        declaration=build.user_regimes[build.regime_name].composition_action
+        if include_rule
+        else None,
         phase="solve",
     )
     functions = {
@@ -393,6 +398,26 @@ def _shocks_read(*, build: SolverBuildContext, period: int) -> tuple[ShockName, 
         read.update(new)
         pending += [functions[name] for name in new if name in functions]
     return in_message_order(plan.physical_names & read)
+
+
+def _composition_is_inactive(*, build: SolverBuildContext, period: int) -> bool:
+    """Return whether the regime's rule is proved unavailable at this time."""
+    action = build.user_regimes[build.regime_name].composition_action
+    return action is not None and _composition_action_is_statically_unavailable(
+        predicate=action.available, period=period, ages=build.ages
+    )
+
+
+def _decision_information(
+    *, build: SolverBuildContext, period: int
+) -> tuple[ShockName, ...]:
+    """Return the information a regime's solve decision actually requires."""
+    action = build.user_regimes[build.regime_name].composition_action
+    inactive = _composition_is_inactive(build=build, period=period)
+    observed = () if action is None or inactive else action.observes
+    return unique_in_order(
+        observed + _shocks_read(build=build, period=period, include_rule=not inactive)
+    )
 
 
 @dataclass(frozen=True, eq=False, kw_only=True)
@@ -1056,10 +1081,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
 
     def seen_by(regime: RegimeName) -> tuple[ShockName, ...]:
         """Return the shocks a regime's decision on the composition sees."""
-        action = contexts[regime].user_regimes[regime].composition_action
-        return cast("CompositionAction", action).observes + _shocks_read(
-            build=contexts[regime], period=period
-        )
+        return _decision_information(build=contexts[regime], period=period)
 
     def raw(
         *,
@@ -1221,6 +1243,18 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             raise NotRepresentable(msg)
         couple_ctx = context(d.regime)
         seen = seen_by(root_ctx.regime)
+        hidden_information = (
+            set()
+            if _composition_is_inactive(build=contexts[root_ctx.regime], period=period)
+            else set(seen_by(d.regime)) - set(seen)
+        )
+        if hidden_information:
+            msg = (
+                f"The formation by consent of {root_ctx.regime} cannot form a "
+                "target policy requiring unobserved decision information "
+                f"{sorted(hidden_information)!r}"
+            )
+            raise NotRepresentable(msg)
         if couple_ctx.user.composition_action is None:
             formed = raw(
                 regime=d.regime,
