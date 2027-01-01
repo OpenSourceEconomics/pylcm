@@ -72,7 +72,12 @@ from _lcm.typing import (
     PytreeValue,
     StateName,
 )
-from lcm.exceptions import ShockDeclarationError, UnsupportedModelError
+from lcm.composition_actions import PCOnWeight
+from lcm.exceptions import (
+    ExecutionPlanningError,
+    ShockDeclarationError,
+    UnsupportedModelError,
+)
 from lcm.solver_api import (
     DeclaredReplay,
     KernelOutput,
@@ -148,8 +153,28 @@ class _Kernel:
 
         A composition action's kernel is returned as it is: its destinations'
         problems are planned for every code.
+
+        Raises:
+            ExecutionPlanningError: The regime's composition action moves its Pareto
+                weight over the codes of `state_name`.
+
         """
         if self.lazy.composes:
+            regime = self.lazy.build.regime_name
+            action = self.lazy.build.user_regimes[regime].composition_action
+            if (
+                action is not None
+                and isinstance(action.rule, PCOnWeight)
+                and action.rule.state == state_name
+            ):
+                msg = (
+                    f"Regime {regime!r} moves its Pareto weight {state_name!r} "
+                    "(`PCOnWeight`), which needs the couple's values at every code, "
+                    "but InvariantBlockSchedule.BLOCK_MAJOR solves one code at a time. "
+                    "Keep the default InvariantBlockSchedule.PERIOD_MAJOR, or remove "
+                    "the state from ExecutionConfig.invariant_block_widths."
+                )
+                raise ExecutionPlanningError(msg)
             return self
         lazy = self.lazy.for_component(state_name=state_name)
         return dataclasses.replace(

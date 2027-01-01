@@ -1491,6 +1491,194 @@ def test_an_undefined_objective_is_no_refusal_to_stay(*, moves: bool) -> None:
         model.solve(params={}, log_level="off", runtime_checks=True)
 
 
+@pytest.mark.parametrize("moves", [True, False])
+def test_an_undefined_value_of_a_member_without_weight_is_no_refusal(
+    *, moves: bool
+) -> None:
+    """A NaN of the member with Pareto weight zero stops the solve as well.
+
+    The household's objective does not read that member's value, so it stays finite.
+    """
+    with _factored_regimes():
+        base = test_renegotiation._model(values=((5, 5), (5, 5)))
+        couple = base.user_regimes["couple"]
+        action = couple.composition_action
+        assert action is not None
+        model = Model(
+            regimes={
+                **base.user_regimes,
+                "couple": dataclasses.replace(
+                    couple,
+                    functions={
+                        "utility": lcm.CollectiveUtility(
+                            utilities={"f": _undefined_at_first_node, "m": _five},
+                            tie_order=("f", "m"),
+                            objective=lcm.ParetoObjective(
+                                weights={"f": _node_share, "m": _node_rest}
+                            ),
+                        )
+                    },
+                    composition_action=action
+                    if moves
+                    else dataclasses.replace(action, rule=PCOnWeight()),
+                ),
+            },
+            n_periods=1,
+            edges={},
+            initial_nodes=InitialNodes(by_period={0: "couple"}),
+            regime_id_class=test_renegotiation._Household,
+        )
+    with pytest.raises(InvalidValueFunctionError):
+        model.solve(params={}, log_level="off", runtime_checks=True)
+
+
+def _undefined_at_first_node(*, mu: DiscreteState, choice: DiscreteAction) -> FloatND:
+    return jnp.where(mu == 0, jnp.nan, 5.0 + 0.0 * choice)
+
+
+def _five(*, choice: DiscreteAction) -> FloatND:
+    return 5.0 + 0.0 * choice
+
+
+def _node_share(*, mu: DiscreteState) -> FloatND:
+    return 1.0 * mu
+
+
+def _node_rest(*, mu: DiscreteState) -> FloatND:
+    return 1.0 - mu
+
+
+@pytest.mark.parametrize("undefined", ["couple", "counterparty", "first_node"])
+def test_an_undefined_formation_is_no_refusal_to_form(undefined: str) -> None:
+    """A single does not stay single silently where the formation is undefined.
+
+    The couple's or the counterparty's utility is NaN at a state only the projection
+    reaches, or the couple's first Pareto weight is no node of its grid.
+    """
+    with _factored_regimes():
+        model, params = _undefined_formation_model(undefined=undefined)
+    with pytest.raises(InvalidValueFunctionError, match="single_her"):
+        model.solve(params=params, log_level="off", runtime_checks=True)
+
+
+def test_a_first_node_off_the_grid_is_unread_where_no_couple_can_form() -> None:
+    """The first Pareto weight may be undefined where the formation is unavailable."""
+    with _factored_regimes():
+        model, params = _undefined_formation_model(
+            undefined="first_node", available=_poor
+        )
+    values = _values(model=model, params=params)
+    assert all(not np.isnan(value).any() for value in values.values())
+
+
+def _undefined_formation_model(
+    *, undefined: str, available: Callable[..., BoolND] | None = None
+) -> fm.ModelAndParams:
+    """A formation that is undefined at her highest wealth."""
+    base, params = fm.weight_state_formation_model(variant="shared")
+    regimes = dict(base.user_regimes)
+    single, couple = regimes["single_her"], regimes["couple"]
+    action = single.composition_action
+    assert action is not None
+    assert isinstance(action.rule, Consent)
+    destination = action.destinations["self"]
+    projection = dict(
+        cast("Mapping[str, Callable[..., FloatND]]", destination.projection)
+    )
+    rule = action.rule
+    if undefined == "couple":
+        projection["wealth"] = _richer
+        utility = couple.functions["utility"]
+        assert isinstance(utility, lcm.CollectiveUtility)
+        regimes["couple"] = dataclasses.replace(
+            couple,
+            functions={
+                "utility": dataclasses.replace(
+                    utility,
+                    utilities={**utility.utilities, "him": _his_part_up_to_ten},
+                )
+            },
+        )
+    if undefined == "counterparty":
+        rule = dataclasses.replace(
+            rule,
+            counterparty=dataclasses.replace(
+                rule.counterparty, projection={"wealth": _richer}
+            ),
+        )
+        regimes["single_him"] = dataclasses.replace(
+            regimes["single_him"], functions={"utility": _lucky_up_to_ten}
+        )
+    if undefined == "first_node":
+        projection["her_share"] = _first_share_off_the_grid
+    regimes["single_her"] = dataclasses.replace(
+        single,
+        composition_action=dataclasses.replace(
+            action,
+            destinations={
+                "self": dataclasses.replace(destination, projection=projection)
+            },
+            rule=rule,
+            available=available,
+        ),
+    )
+    singles = ("single_her", "single_him", "apart_her", "apart_him")
+    model = Model(
+        regimes=regimes,
+        ages=fm.AGES,
+        regime_id_class=fm.FormationRegimeId,
+        initial_nodes={fm.AGES.exact_values[0]: ("single_her", "single_him")},
+        edges={
+            **{name: {name: (0, 1), "dead": (2,)} for name in singles},
+            "couple": {"couple": (0, 1), "retired": (2,)},
+        },
+        shocks=fm._mood_and_luck(),
+    )
+    return model, params
+
+
+def _richer(*, wealth: ContinuousState) -> ContinuousState:
+    return wealth + 0.5
+
+
+def _poor(*, wealth: ContinuousState) -> BoolND:
+    return wealth < 8.0
+
+
+def _first_share_off_the_grid(*, wealth: ContinuousState) -> DiscreteState:
+    return jnp.where(wealth < 8.0, 2, 5).astype(jnp.int32)
+
+
+def _his_part_up_to_ten(
+    *, consumption: ContinuousAction, split: ContinuousAction, wealth: ContinuousState
+) -> FloatND:
+    part = jnp.log((1.0 - split) * consumption) + 0.8
+    return jnp.where(wealth > 10.1, jnp.nan, part)
+
+
+def _lucky_up_to_ten(
+    *, consumption: ContinuousAction, luck: DiscreteState, wealth: ContinuousState
+) -> FloatND:
+    return jnp.where(
+        wealth > 10.1, jnp.nan, fm._lucky(consumption=consumption, luck=luck)
+    )
+
+
+def test_a_moving_pareto_weight_is_not_solved_one_code_at_a_time() -> None:
+    """The weight walks over every node, so the block-major schedule is refused."""
+    with _factored_regimes():
+        model = test_renegotiation._model(
+            values=((-3, 4), (-1, 3), (1, 2), (2, 1)),
+            n_periods=2,
+            execution_config=ExecutionConfig(
+                invariant_block_widths={"mu": 1},
+                invariant_block_schedule=lcm.InvariantBlockSchedule.BLOCK_MAJOR,
+            ),
+        )
+    with pytest.raises(ExecutionPlanningError, match="Pareto weight 'mu'"):
+        model.solve(params={"discount_factor": 0.95}, log_level="off")
+
+
 def test_a_keyword_bound_by_partial_is_not_a_parameter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -627,6 +627,11 @@ class WeightWalk:
     """A formed couple's first node, a function of the source's states; None where the
     weight is a state of the source and the members start at each of its nodes."""
 
+    def first_node(self, projected: FloatND | IntND) -> IntND:
+        """Return the projected first node, -1 where it is no node of the grid."""
+        on_grid = jnp.isin(projected, jnp.arange(self.queries.n_nodes))
+        return jnp.where(on_grid, projected, -1).astype(jnp.int32)
+
     def start_read[T: (FloatND, BoolND)](self, *, x: T, start: IntND, lead: int) -> T:
         """Return `x` at the first node. `lead` axes of `x` precede its states."""
         axis = lead + self.axis
@@ -762,14 +767,16 @@ class Answer:
         beside = self.walk is not None and self.walk.start is not None
         n_states = len(ir.states) - beside
         start = (
-            self.sub.evaluate(
-                fn=self.walk.start,
-                name="_first_node",
-                period=period,
-                solve_grids=solve_grids,
-                params=params,
-                scope=ir.states[:n_states],
-            ).astype(jnp.int32)
+            self.walk.first_node(
+                self.sub.evaluate(
+                    fn=self.walk.start,
+                    name="_first_node",
+                    period=period,
+                    solve_grids=solve_grids,
+                    params=params,
+                    scope=ir.states[:n_states],
+                )
+            )
             if self.walk is not None and self.walk.start is not None
             else None
         )
@@ -973,11 +980,13 @@ class Answer:
         move = (eligible & ~kept) if self.full else jnp.zeros_like(kept)
         # without a defined objective no member prefers anything: a NaN reaches pylcm's
         # check of the values, where a comparison with it would read as a refusal
-        undecided = jnp.all(jnp.isnan(values), axis=-1)
+        undecided = jnp.any(jnp.isnan(values), axis=-1)
         if self.walk is not None:
             undecided = jnp.any(
                 undecided, axis=self.walk.axis, keepdims=self.walk.start is None
             )
+        if start is not None:
+            undecided = undecided | (_broadcast_lead(x=start, n=undecided.ndim) < 0)
         undecided = jnp.broadcast_to(undecided, kept.shape)
         value = jnp.where(
             move[..., None], payoff, jnp.where(kept[..., None], inside, -jnp.inf)
@@ -1041,9 +1050,14 @@ class Answer:
             & (couple_own > own_value)
             & (couple_other > other_single)
         )
+        # a comparison with a NaN would read as a refusal to form the couple
+        undecided = active & (
+            jnp.isnan(couple_own) | jnp.isnan(couple_other) | jnp.isnan(other_single)
+        )
+        value = jnp.where(eligible[..., None], couple_own[..., None], values)
         return (
-            jnp.where(eligible[..., None], couple_own[..., None], values),
-            feasible | eligible,
+            jnp.where(undecided[..., None], jnp.nan, value),
+            feasible | eligible | undecided,
         )
 
 
@@ -1079,7 +1093,7 @@ def _by_row(
     )
 
 
-def _broadcast_lead[T: (FloatND, BoolND)](*, x: T, n: int) -> T:
+def _broadcast_lead[T: (FloatND, BoolND, IntND)](*, x: T, n: int) -> T:
     """Return a table over the source's states with axes appended up to `n`."""
     return x.reshape(x.shape + (1,) * (n - x.ndim)) if x.ndim < n else x
 
