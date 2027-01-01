@@ -19,6 +19,7 @@ from _lcm.solution.grid_search import GridSearch
 from _lcm.utils.containers import in_message_order
 from lcm import Decoupled, LinearExpectation, Phased, Regime
 from lcm.grids import (
+    ConditionalAction,
     DiscreteGrid,
     IrregSpacedGrid,
     LinSpacedGrid,
@@ -198,6 +199,11 @@ def _unsupported_reasons(user: Regime) -> tuple[str, ...]:  # noqa: C901, PLR091
         if isinstance(declared, Phased) and callable(declared.solve):
             continue  # a carried state: a derived function in the solve, no grid axis
         grid = _unphased(declared)  # the solve uses the solve-phase grid
+        if name in user.actions and isinstance(grid, ConditionalAction):
+            # pylcm pins the action where it is inactive with a constraint of the
+            # finalized regime, which is lowered like any other; the nodes are the
+            # wrapped grid's
+            grid = grid.grid
         if isinstance(grid, AgeSpecializedGrid):
             continue  # built per period group; the built grid must be a native type
         if not isinstance(grid, _NATIVE_GRIDS):

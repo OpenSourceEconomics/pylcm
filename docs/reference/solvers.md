@@ -132,15 +132,15 @@ The option is refused when the model is built if a regime
 
 <!-- capability tables: rendered, do not edit by hand -->
 
-| Solver               | Required declaration                                         | Problem shape                                                                | Hard prerequisites and supported constraints                                                                                                                                                                                                                        | Main tradeoff                                                                                                   |
-| -------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `GridSearch`         | Regime or a specialized regime                               | General discrete-continuous action product                                   | Ordinary callable constraints; EV1 taste shocks; transition-local joint lotteries                                                                                                                                                                                   | Broad representation; eligible hard-max routes stream actions, while EV1 reductions use dense actions           |
-| `FactoredGridSearch` | Regime or a specialized regime                               | General discrete-continuous action product                                   | Constructs the IR lowers (`UnsupportedModelError` names any other); EV1 taste shocks with one member; several members with constant Pareto weights; transition-local joint lotteries; composition actions under PCOnActions, PCOnWeight without a state, or Consent | Narrow tables and early expectations from exact rewrites; the first solve plans and compiles every period group |
-| `EGM`                | ConsumptionSavingsRegime with one LiquidMargin               | Smooth concave one-state/one-action cash-on-hand problem                     | One continuous state and action; no discrete/process axes; identity resources; additive continuation; provable post-decision lower bound                                                                                                                            | Narrow structural contract with no upper envelope                                                               |
-| `DCEGM`              | ConsumptionSavingsRegime with one LiquidMargin               | One liquid Euler margin and optional discrete choice                         | Valid resources and post-decision roles; lower bound; supported passive states and continuation layout; EV1 taste shocks; no finite NNBEGM successor regime                                                                                                         | Constrained candidates and upper envelope; simulation may re-optimize on the action grid                        |
-| `NBEGM`              | ConsumptionSavingsRegime with one LiquidMargin               | Supported declared kinks, jumps, hard boundaries or smooth discrete branches | Supported case-piece or piecewise-affine declaration; proven constraint routes; nonlinear CE only on eligible ride-along routes; no EV1 taste shocks; marginal donation only on an unsharded self-carry main program with eligible ownership                        | Preserves declared topology; structural probes and candidate geometry add cost                                  |
-| `NEGM`               | NestedConsumptionSavingsRegime with liquid and outer margins | DCEGM inner solve conditional on a finite outer grid                         | Inner DCEGM contract plus outer state/action, post-decision, no-adjustment and cost roles; no EV1 taste shocks                                                                                                                                                      | Exact relative to the outer candidate set; retained candidates can dominate memory                              |
-| `NNBEGM`             | NestedConsumptionSavingsRegime with liquid and outer margins | NBEGM inner solve inside a finite or adaptive outer search                   | Inner NBEGM contract plus compatible outer search and branch aggregation; no EV1 taste shocks                                                                                                                                                                       | Declared budget topology inside each outer candidate adds structural and computational cost                     |
+| Solver               | Required declaration                                         | Problem shape                                                                | Hard prerequisites and supported constraints                                                                                                                                                                                                 | Main tradeoff                                                                                                   |
+| -------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `GridSearch`         | Regime or a specialized regime                               | General discrete-continuous action product                                   | Ordinary callable constraints; EV1 taste shocks; transition-local joint lotteries                                                                                                                                                            | Broad representation; eligible hard-max routes stream actions, while EV1 reductions use dense actions           |
+| `FactoredGridSearch` | Regime or a specialized regime                               | General discrete-continuous action product                                   | Constructs the IR lowers (`UnsupportedModelError` names any other); EV1 taste shocks with one member; several members; transition-local joint lotteries; composition actions under PCOnActions, PCOnWeight or Consent                        | Narrow tables and early expectations from exact rewrites; the first solve plans and compiles every period group |
+| `EGM`                | ConsumptionSavingsRegime with one LiquidMargin               | Smooth concave one-state/one-action cash-on-hand problem                     | One continuous state and action; no discrete/process axes; identity resources; additive continuation; provable post-decision lower bound                                                                                                     | Narrow structural contract with no upper envelope                                                               |
+| `DCEGM`              | ConsumptionSavingsRegime with one LiquidMargin               | One liquid Euler margin and optional discrete choice                         | Valid resources and post-decision roles; lower bound; supported passive states and continuation layout; EV1 taste shocks; no finite NNBEGM successor regime                                                                                  | Constrained candidates and upper envelope; simulation may re-optimize on the action grid                        |
+| `NBEGM`              | ConsumptionSavingsRegime with one LiquidMargin               | Supported declared kinks, jumps, hard boundaries or smooth discrete branches | Supported case-piece or piecewise-affine declaration; proven constraint routes; nonlinear CE only on eligible ride-along routes; no EV1 taste shocks; marginal donation only on an unsharded self-carry main program with eligible ownership | Preserves declared topology; structural probes and candidate geometry add cost                                  |
+| `NEGM`               | NestedConsumptionSavingsRegime with liquid and outer margins | DCEGM inner solve conditional on a finite outer grid                         | Inner DCEGM contract plus outer state/action, post-decision, no-adjustment and cost roles; no EV1 taste shocks                                                                                                                               | Exact relative to the outer candidate set; retained candidates can dominate memory                              |
+| `NNBEGM`             | NestedConsumptionSavingsRegime with liquid and outer margins | NBEGM inner solve inside a finite or adaptive outer search                   | Inner NBEGM contract plus compatible outer search and branch aggregation; no EV1 taste shocks                                                                                                                                                | Declared budget topology inside each outer candidate adds structural and computational cost                     |
 
 ## Execution axes
 
@@ -374,8 +374,9 @@ Policy lookup reads a regime solved here, taste shocks included, as under `GridS
 A regime with several members ([`CollectiveUtility`](collective_regimes.md#api-collective-utility)) is solved
 with every table carrying the member axis: each maximization picks the members' common
 choice by the Pareto-weighted objective, with GridSearch's tie-breaking, and keeps each
-member's own value at it. The Pareto weights must be constants; taste shocks and
-nonlinear aggregators in such a regime are not lowered yet.
+member's own value at it. The Pareto weights can be constants or functions of states,
+parameters, `age` and `period`. Taste shocks and nonlinear aggregators in such a regime
+are not lowered yet.
 
 A regime's Koopmans aggregator `W(utility, CE, ...)` can be any function, and its other
 arguments can be parameters, regime functions, states, actions, `age` and `period`:
@@ -394,17 +395,23 @@ arguments can be parameters, regime functions, states, actions, `age` and `perio
   It is refused in a regime with several members.
 - A different aggregator for each member is refused.
 
+A [`ConditionalAction`](../user_guide/grids.md#conditional-actions) is solved as the
+constraint it stands for: the action's whole grid is evaluated, and only
+`inactive_value` is feasible where the action is inactive.
+
 A regime with a [composition action](collective_regimes.md) is solved by evaluating each
 destination's ordinary problem exactly at the projected state, as its own factored
 program over the source grid, and applying the composition rule to those values:
-`PCOnActions`, `PCOnWeight` without a Pareto-weight state, and `Consent` with an
-`available` predicate. The value is the current-shock expectation of the Full answer,
+`PCOnActions`, `PCOnWeight`, and `Consent` with an `available` predicate. Under
+`PCOnWeight` with a Pareto-weight `state`, the couple's problem is solved once at every
+node of that state, and the weight moves over those values. Where the couple's objective
+is undefined at a feasible choice, the value is NaN and the solve stops with
+`InvalidValueFunctionError`. The value is the current-shock expectation of the Full answer,
 as under `GridSearch`. A shock group that the action `observes` and only a destination
 draws is integrated out after the decision: the destination is solved and the rule
 applied at every row of the group. A group that the regime draws too is one draw for
 both, as long as the decision sees it: the action `observes` it, or a function of the
-regime reads it. Refused by name: `MutualConsent` (a transfer),
-`PCOnWeight` with a Pareto-weight state, sampled outside options (`nodes`), `Phased`
+regime reads it. Refused by name: `MutualConsent` (a transfer), sampled outside options (`nodes`), `Phased`
 projections, a destination whose shock laws read its states or whose edges are gated, a
 destination's shock group of which the decision sees only some shocks, and destination
 grids that clip or raise on the projected state.

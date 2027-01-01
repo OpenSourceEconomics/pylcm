@@ -16,6 +16,10 @@ as the destination's own problem at the projected state (`composition_queries.py
 - `Consent` reads the formed couple's Participating answer (its own rule applied as a
   rule for staying, without leaving) and the counterparty's problem, both at their
   projections.
+- `PCOnWeight` with a Pareto-weight state reads the stay problem at every node of that
+  state: an axis of the regime's own table, and of a formed couple's problem, which
+  keeps the state as a variable beside the source's. pylcm's own walk
+  (`RenegotiationQueries.select`) picks the node from there.
 - a shock group that an action observes and a destination draws is one draw for every
   problem behind that decision: a problem that draws the group keeps its rows, the
   rule is applied once per joint row, and the group's expectation comes last. A
@@ -56,13 +60,14 @@ from _lcm.bellman_compiler.ir.graph import (
 from _lcm.bellman_compiler.ir.params import (
     FlatParamsView,
     ParamAddress,
+    Parametrized,
     Params,
     addresses_of,
     call,
     joined,
 )
 from _lcm.bellman_compiler.primitives import tables as tb
-from _lcm.bellman_compiler.primitives.env import evaluate
+from _lcm.bellman_compiler.primitives.env import evaluate, member_weights
 from _lcm.bellman_compiler.solver.admission import (
     PlanOptions,
     compile_group,
@@ -71,6 +76,7 @@ from _lcm.composition_actions import composition_action_functions
 from _lcm.current_iid import CurrentIIDPlan
 from _lcm.params.edges import POINTS
 from _lcm.regime_building.age_normalization import PeriodizedEconFunction
+from _lcm.renegotiation import RenegotiationQueries
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import TimeAxis, stage_position
 from _lcm.typing import ArgumentTree, ParamsLeaf, QualifiedName, ReadOnlyHostArray
@@ -130,8 +136,6 @@ def unsupported_composition(  # noqa: C901, PLR0911, PLR0912 - one refusal per c
     rule = declaration.rule
     if isinstance(rule, MutualConsent):
         return "a composition action under MutualConsent (a divorce transfer)"
-    if isinstance(rule, PCOnWeight) and rule.state is not None:
-        return "a composition action under PCOnWeight with a Pareto-weight state"
     if declaration.nodes is not None:
         return "a composition action with `nodes` (sampled outside options)"
     destinations = tuple(
@@ -297,8 +301,12 @@ def _substituted(
     projection: frozendict[StateName, Function],
     source_grids: frozendict[VarName, ReadOnlyHostArray],
     source_names: tuple[VarName, ...],
+    kept: tuple[StateName, ...] = (),
 ) -> ModelContext:
-    """Return a destination's context with its states functions of the source's."""
+    """Return a destination's context with its states functions of the source's.
+
+    The states in `kept` stay variables of the problem, after the source's.
+    """
     missing = set(ctx.state_names) - set(projection)
     if missing:
         msg = f"{ctx.regime}: the projection does not map {sorted(missing)}"
@@ -313,8 +321,13 @@ def _substituted(
     return dataclasses.replace(
         ctx,
         user=dataclasses.replace(ctx.user, composition_action=None),
-        functions=frozendict({**ctx.functions, **projection}),
-        state_names=source_names,
+        functions=frozendict(
+            {
+                **ctx.functions,
+                **{s: fn for s, fn in projection.items() if s not in kept},
+            }
+        ),
+        state_names=(*source_names, *kept),
         grids=frozendict({**ctx.grids, **source_grids}),
     )
 
@@ -529,14 +542,16 @@ class _Sub:
     def evaluate(
         self,
         *,
-        fn: Bound,
+        fn: Parametrized,
         name: str,
         period: Period,
         solve_grids: SolveGrids | None,
         params: Params,
-    ) -> FloatND | BoolND:
-        """Return a function of the sub-problem's variables over its states (+ draw).
+        scope: tuple[VarName, ...] | None = None,
+    ) -> ValueND:
+        """Return a function of the sub-problem's variables over `scope`.
 
+        Without `scope`: over the problem's states, and its current draw if kept.
         The function may read the regime's DAG functions (a projected state among
         them), the current shocks, period, age, and its parameters from `params`.
         """
@@ -549,7 +564,9 @@ class _Sub:
         )
         return evaluate(
             fn=composed,
-            scope=(*self.ir.states, *(a for a in self.ir.outer if a in self.ir.keep)),
+            scope=(*self.ir.states, *(a for a in self.ir.outer if a in self.ir.keep))
+            if scope is None
+            else scope,
             grids=self.grids(solve_grids=solve_grids),
             period=period,
             params=params,
@@ -597,6 +614,79 @@ def compile_sub(
 
 
 @dataclass(frozen=True, eq=False, kw_only=True)
+class WeightWalk:
+    """The Pareto weight's axis in a stay problem, and the node the members start at."""
+
+    axis: int
+    """The weight state's position among the problem's states."""
+
+    queries: RenegotiationQueries
+    """pylcm's walk from the node the members start at to the one they stay at."""
+
+    start: Parametrized | None = None
+    """A formed couple's first node, a function of the source's states; None where the
+    weight is a state of the source and the members start at each of its nodes."""
+
+    def start_read[T: (FloatND, BoolND)](self, *, x: T, start: IntND, lead: int) -> T:
+        """Return `x` at the first node. `lead` axes of `x` precede its states."""
+        axis = lead + self.axis
+        at = start.reshape((1,) * lead + start.shape + (1,) * (x.ndim - axis))
+        return jnp.take_along_axis(x, at, axis=axis, mode="clip").squeeze(axis)
+
+    def __call__(
+        self,
+        *,
+        stay: tuple[FloatND, BoolND],
+        outside: FloatND,
+        undefined: BoolND,
+        active: BoolND,
+        start: IntND | None,
+    ) -> tuple[FloatND, BoolND]:
+        """Return the members' values at the node they stay at, and if they stay."""
+        names, state = self.queries.operands, self.queries.state
+
+        # keyword-only-exempt: library-callback=jax.numpy.vectorize
+        def at(
+            values: FloatND,
+            feasible: BoolND,
+            outside: FloatND,
+            undefined: BoolND,
+            active: BoolND,
+            start: IntND,
+        ) -> tuple[FloatND, BoolND]:
+            index, kept = self.queries.select(
+                arguments=frozendict(
+                    {
+                        **{
+                            name: (values[i], None, feasible[i])
+                            for i, name in enumerate(names)
+                        },
+                        state: start,
+                    }
+                ),
+                outside=outside,
+                undefined=undefined,
+                active=active,
+            )
+            return values[index], kept
+
+        walk = jnp.vectorize(at, signature="(n,m),(n),(m),(m),(),()->(m),()")
+        values = jnp.moveaxis(stay[0], self.axis, -2)
+        feasible = jnp.moveaxis(stay[1], self.axis, -1)
+        if start is not None:
+            return walk(values, feasible, outside, undefined, active, start)
+        value, kept = walk(
+            values[..., None, :, :],
+            feasible[..., None, :],
+            jnp.moveaxis(outside, self.axis, -2),
+            jnp.moveaxis(undefined, self.axis, -2),
+            jnp.moveaxis(active, self.axis, -1),
+            jnp.arange(len(names), dtype=jnp.int32),
+        )
+        return jnp.moveaxis(value, -2, self.axis), jnp.moveaxis(kept, -1, self.axis)
+
+
+@dataclass(frozen=True, eq=False, kw_only=True)
 class Answer:
     """A regime's problem at the source's nodes: Raw, Participating or Full.
 
@@ -609,7 +699,6 @@ class Answer:
     """The regime's ordinary problem: the stay problem of its rule."""
 
     members: tuple[str, ...]
-    pareto: tuple[float, ...]
     rule: CompositionRule | None = None
     """None for a Raw answer."""
 
@@ -623,6 +712,9 @@ class Answer:
     """Per member: its utility adjustment, and the name it is evaluated under."""
 
     available: tuple[Bound, str] | None = None
+
+    walk: WeightWalk | None = None
+    """PCOnWeight with a state: how the Pareto weight moves before a member leaves."""
 
     formed: tuple[Answer, int, int] | None = None
     """Consent: the formed couple's Participating answer, own and other slot."""
@@ -666,9 +758,33 @@ class Answer:
         if self.rule is None:
             return stay
 
+        # a formed couple's problem has the weight's axis beside the source's states
+        beside = self.walk is not None and self.walk.start is not None
+        n_states = len(ir.states) - beside
+        start = (
+            self.sub.evaluate(
+                fn=self.walk.start,
+                name="_first_node",
+                period=period,
+                solve_grids=solve_grids,
+                params=params,
+                scope=ir.states[:n_states],
+            ).astype(jnp.int32)
+            if self.walk is not None and self.walk.start is not None
+            else None
+        )
+
         def aux(fn: tuple[Bound, str]) -> ByRow[FloatND | BoolND]:
-            return self._aux(
+            value = self._aux(
                 fn=fn, period=period, solve_grids=solve_grids, params=params
+            )
+            if self.walk is None or start is None:
+                return value
+            return dataclasses.replace(
+                value,
+                tables=self.walk.start_read(
+                    x=value.tables, start=start, lead=len(value.groups)
+                ),
             )
 
         def answered(answer: Answer) -> ByRow[tuple[FloatND, BoolND]]:
@@ -677,7 +793,7 @@ class Answer:
                 v_next=v_next,
                 flat_params=flat_params,
                 solve_grids=solve_grids,
-            ).on_draw(draw=self.draw, n_states=len(ir.states))
+            ).on_draw(draw=self.draw, n_states=n_states)
 
         available = None if self.available is None else aux(self.available)
         adjustments = {member: aux(fn) for member, fn in self.adjustments.items()}
@@ -690,8 +806,15 @@ class Answer:
             if self.formed is None or self.counterparty is None
             else (answered(self.formed[0]), answered(self.counterparty[0]))
         )
-        # the root's own rows are an axis of its states' product, not a row of `groups`
-        n_lead = len(ir.states) + (0 if self.own else len(kept))
+        # the root's own rows are an axis of its states' product, not a row of `groups`;
+        # a formed couple's weight axis follows the source's states
+        n_lead = n_states + (0 if self.own else len(kept))
+        weights, weight_axes = member_weights(
+            pareto=ir.pareto,
+            grids=self.sub.grids(solve_grids=solve_grids),
+            period=period,
+            params=params,
+        )
 
         def decided(
             row: frozendict[ShockGroupName, IntND],
@@ -718,6 +841,8 @@ class Answer:
                 actions=actions,
                 outside=frozendict({m: t.at(row) for m, t in outside.items()}),
                 adjustments=frozendict({m: t.at(row) for m, t in adjustments.items()}),
+                weights=(weights, tuple(ir.states.index(a) for a in weight_axes)),
+                start=start,
             )
 
         return _by_row(
@@ -774,8 +899,14 @@ class Answer:
         actions: tuple[VarName, ...],
         outside: frozendict[str, tuple[FloatND, BoolND]],
         adjustments: frozendict[str, FloatND],
+        weights: tuple[tuple[float | FloatND, ...], tuple[int, ...]],
+        start: IntND | None,
     ) -> tuple[FloatND, BoolND]:
-        """The members stay together only where each prefers it, else each leaves."""
+        """The members stay together only where each prefers it, else each leaves.
+
+        `weights`: each member's Pareto weight, and the states it is a table over, by
+        position. `start`: a formed couple's first node of the Pareto weight.
+        """
         values, feasible = stay
         lead = tuple(f"lead{i}" for i in range(active.ndim))
         payoffs, supported, undefined = [], [], []
@@ -814,7 +945,8 @@ class Answer:
                 ),
                 axes_out=(*lead, MEMBER),
                 member=MEMBER,
-                weights=self.pareto,
+                weights=weights[0],
+                weight_axes=tuple(lead[i] for i in weights[1]),
             )
             inside = tb.masked(table)
             kept = table.feas[..., 0] if table.feas is not None else feasible
@@ -823,20 +955,36 @@ class Answer:
                 jnp.where(move[..., None], payoff, inside),
                 kept | move,
             )
-        # compared at the optimum: PCOnWeight without a state
-        inside, defined = values, feasible
-        willing = (
-            (inside >= payoff if tie == "stay" else inside > payoff) | undefined_
-        ) & defined[..., None]
-        kept = jnp.where(active, jnp.all(willing, axis=-1), defined)
+        # compared at the optimum: PCOnWeight
+        if self.walk is not None:
+            inside, kept = self.walk(
+                stay=stay,
+                outside=payoff,
+                undefined=undefined_,
+                active=active,
+                start=start,
+            )
+        else:
+            inside = values
+            willing = (
+                (inside >= payoff if tie == "stay" else inside > payoff) | undefined_
+            ) & feasible[..., None]
+            kept = jnp.where(active, jnp.all(willing, axis=-1), feasible)
         move = (eligible & ~kept) if self.full else jnp.zeros_like(kept)
+        # without a defined objective no member prefers anything: a NaN reaches pylcm's
+        # check of the values, where a comparison with it would read as a refusal
+        undecided = jnp.all(jnp.isnan(values), axis=-1)
+        if self.walk is not None:
+            undecided = jnp.any(
+                undecided, axis=self.walk.axis, keepdims=self.walk.start is None
+            )
+        undecided = jnp.broadcast_to(undecided, kept.shape)
+        value = jnp.where(
+            move[..., None], payoff, jnp.where(kept[..., None], inside, -jnp.inf)
+        )
         return (
-            jnp.where(
-                move[..., None],
-                payoff,
-                jnp.where(kept[..., None], inside, -jnp.inf),
-            ),
-            kept | move,
+            jnp.where(undecided[..., None], jnp.nan, value),
+            kept | move | undecided,
         )
 
     def _aux(
@@ -1058,6 +1206,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         owner_ctx: ModelContext,
         prefix: str,
         through: frozendict[StateName, Function],
+        kept: tuple[StateName, ...] = (),
     ) -> tuple[ModelContext, frozendict[StateName, Function]]:
         functions: frozendict[StateName, Function] = frozendict(
             {
@@ -1075,6 +1224,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             projection=functions,
             source_grids=source_grids,
             source_names=tuple(SOURCE + s for s in root_ctx.state_names),
+            kept=kept,
         )
         destination_contexts.append(ctx)
         return ctx, functions
@@ -1110,7 +1260,6 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         return Answer(
             sub=sub,
             members=sub.ir.members,
-            pareto=sub.ir.pareto,
             own=own,
             hidden=hidden,
         )
@@ -1198,8 +1347,14 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         return Answer(
             sub=sub,
             members=sub.ir.members,
-            pareto=sub.ir.pareto,
             rule=rule,
+            walk=_weight_walk(
+                rule=rule,
+                states=sub.ir.states,
+                grids=sub_ctx.grids,
+                members=sub.ir.members,
+                start=None if full else through,
+            ),
             full=full,
             destinations=frozendict(destinations),
             adjustments=frozendict(adjustments),
@@ -1271,6 +1426,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
                 owner_ctx=root_ctx,
                 prefix="composition_action__destinations__self",
                 through=through_root,
+                kept=_weight_states(couple_ctx.user.composition_action.rule),
             )
             own, hidden = drawn(ctx=sub_ctx, observes=seen)
             formed = with_rule(
@@ -1299,7 +1455,6 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         answer = Answer(
             sub=stay,
             members=stay.ir.members,
-            pareto=stay.ir.pareto,
             rule=rule,
             formed=(
                 formed,
@@ -1323,6 +1478,44 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             if name in reads
         ),
         destinations=tuple(destination_contexts),
+    )
+
+
+def _weight_states(rule: CompositionRule) -> tuple[StateName, ...]:
+    """Return the state that holds the Pareto weight a rule moves, if any."""
+    return (
+        (rule.state,) if isinstance(rule, PCOnWeight) and rule.state is not None else ()
+    )
+
+
+def _weight_walk(
+    *,
+    rule: CompositionRule,
+    states: tuple[VarName, ...],
+    grids: frozendict[VarName, ReadOnlyHostArray],
+    members: tuple[str, ...],
+    start: frozendict[StateName, Function] | None,
+) -> WeightWalk | None:
+    """Return the walk of a rule's Pareto weight; None for a rule that moves none.
+
+    `start`: a formed couple's states as functions of the source's.
+    """
+    if not isinstance(rule, PCOnWeight) or rule.state is None:
+        return None
+    if rule.increasing_favours is None:
+        msg = "a Pareto-weight state needs the member its increasing nodes favour"
+        raise ValueError(msg)
+    n = int(np.shape(grids[rule.state])[0])
+    return WeightWalk(
+        axis=states.index(rule.state),
+        queries=RenegotiationQueries(
+            state=rule.state,
+            n_nodes=n,
+            favoured=members.index(rule.increasing_favours),
+            operands=tuple(f"_stay_at_node_{i}" for i in range(n)),
+            tie=rule.tie,
+        ),
+        start=None if start is None else cast("Parametrized", start[rule.state]),
     )
 
 
