@@ -2142,6 +2142,16 @@ def _weight_him(*, pareto_weight: float) -> FloatND:
     return jnp.asarray(1.0 - pareto_weight)
 
 
+def weight_by_age(*, age: float, wealth: ContinuousState) -> FloatND:
+    """A Pareto weight that grows with age and with the couple's wealth."""
+    return 0.2 + 0.3 * age + wealth / 20
+
+
+def weight_by_period(*, period: Period) -> FloatND:
+    """A Pareto weight that falls over the periods."""
+    return 1.0 / (1.0 + period)
+
+
 def _share_by_node(*, her_share: DiscreteState) -> FloatND:
     return 0.1 + 0.2 * her_share
 

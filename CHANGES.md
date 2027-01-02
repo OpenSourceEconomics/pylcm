@@ -18,6 +18,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - Under `PCOnWeight`, where a couple's objective was NaN at a feasible choice,
   `FactoredGridSearch` took the members to refuse to stay and separated them. The solve
   now stops with `InvalidValueFunctionError`.
+- The same holds under `PCOnWeight` and `PCOnActions` where the value of a member's
+  outside option or its `utility_adjustment` is NaN. Where only a formation by `Consent`
+  reached such a state, the single stayed single without an error.
 
 ### `FactoredGridSearch` solves `ConditionalAction`
 

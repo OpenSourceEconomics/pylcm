@@ -405,7 +405,7 @@ program over the source grid, and applying the composition rule to those values:
 `PCOnActions`, `PCOnWeight`, and `Consent` with an `available` predicate. Under
 `PCOnWeight` with a Pareto-weight `state`, the couple's problem is solved once at every
 node of that state, and the weight moves over those values. Where the couple's objective
-is undefined at a feasible choice, the value is NaN and the solve stops with
+is undefined at a feasible choice, or a member's outside option is undefined, the value is NaN and the solve stops with
 `InvalidValueFunctionError`. The value is the current-shock expectation of the Full answer,
 as under `GridSearch`. A shock group that the action `observes` and only a destination
 draws is integrated out after the decision: the destination is solved and the rule

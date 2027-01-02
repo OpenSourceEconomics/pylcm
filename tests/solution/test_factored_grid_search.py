@@ -289,6 +289,9 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
             weights={"her": fm.wealth_weight, "him": 0.5}
         ),
         "couple_weight_parameter": fm.couple_weight_parameter_model,
+        "couple_weight_time": lambda: fm.couple_model(
+            weights={"her": fm.weight_by_age, "him": fm.weight_by_period}
+        ),
         "couple_pareto_weights": lambda: fm.couple_model(
             weights={"her": 0.6, "him": 0.4}
         ),
@@ -1548,15 +1551,31 @@ def _node_rest(*, mu: DiscreteState) -> FloatND:
     return 1.0 - mu
 
 
-@pytest.mark.parametrize("undefined", ["couple", "counterparty", "first_node"])
-def test_an_undefined_formation_is_no_refusal_to_form(undefined: str) -> None:
+@pytest.mark.parametrize(
+    ("undefined", "rule"),
+    [
+        ("couple", None),
+        ("counterparty", None),
+        ("first_node", None),
+        ("outside", None),
+        ("outside", PCOnWeight()),
+        ("outside", PCOnActions()),
+        ("adjustment", None),
+        ("adjustment", PCOnActions()),
+    ],
+)
+def test_an_undefined_formation_is_no_refusal_to_form(
+    *, undefined: str, rule: PCOnWeight | PCOnActions | None
+) -> None:
     """A single does not stay single silently where the formation is undefined.
 
-    The couple's or the counterparty's utility is NaN at a state only the projection
-    reaches, or the couple's first Pareto weight is no node of its grid.
+    The couple's or the counterparty's utility, her outside option once in the couple or
+    her cost of leaving it is NaN at a state only the projection reaches, or the
+    couple's first Pareto weight is no node of its grid. `rule` replaces the couple's
+    rule for staying together, which moves the Pareto weight.
     """
     with _factored_regimes():
-        model, params = _undefined_formation_model(undefined=undefined)
+        model, params = _undefined_formation_model(undefined=undefined, divorce=rule)
     with pytest.raises(InvalidValueFunctionError, match="single_her"):
         model.solve(params=params, log_level="off", runtime_checks=True)
 
@@ -1572,7 +1591,10 @@ def test_a_first_node_off_the_grid_is_unread_where_no_couple_can_form() -> None:
 
 
 def _undefined_formation_model(
-    *, undefined: str, available: Callable[..., BoolND] | None = None
+    *,
+    undefined: str,
+    available: Callable[..., BoolND] | None = None,
+    divorce: PCOnWeight | PCOnActions | None = None,
 ) -> fm.ModelAndParams:
     """A formation that is undefined at her highest wealth."""
     base, params = fm.weight_state_formation_model(variant="shared")
@@ -1598,6 +1620,27 @@ def _undefined_formation_model(
                     utilities={**utility.utilities, "him": _his_part_up_to_ten},
                 )
             },
+        )
+    if undefined in ("outside", "adjustment"):
+        projection["wealth"] = _richer
+        leaving = couple.composition_action
+        assert leaving is not None
+        if undefined == "outside":
+            regimes["apart_her"] = dataclasses.replace(
+                regimes["apart_her"], functions={"utility": _moody_up_to_ten}
+            )
+        else:
+            her = dataclasses.replace(
+                leaving.destinations["her"], utility_adjustment=_cost_up_to_ten
+            )
+            leaving = dataclasses.replace(
+                leaving, destinations={**leaving.destinations, "her": her}
+            )
+        regimes["couple"] = dataclasses.replace(
+            couple,
+            composition_action=dataclasses.replace(
+                leaving, rule=leaving.rule if divorce is None else divorce
+            ),
         )
     if undefined == "counterparty":
         rule = dataclasses.replace(
@@ -1654,6 +1697,18 @@ def _his_part_up_to_ten(
 ) -> FloatND:
     part = jnp.log((1.0 - split) * consumption) + 0.8
     return jnp.where(wealth > 10.1, jnp.nan, part)
+
+
+def _moody_up_to_ten(
+    *, consumption: ContinuousAction, mood: FloatND, wealth: ContinuousState
+) -> FloatND:
+    return jnp.where(
+        wealth > 10.1, jnp.nan, fm._moody(consumption=consumption, mood=mood)
+    )
+
+
+def _cost_up_to_ten(*, wealth: ContinuousState) -> FloatND:
+    return jnp.where(wealth > 10.1, jnp.nan, -0.1)
 
 
 def _lucky_up_to_ten(

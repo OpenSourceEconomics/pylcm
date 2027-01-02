@@ -680,15 +680,24 @@ class WeightWalk:
         feasible = jnp.moveaxis(stay[1], self.axis, -1)
         if start is not None:
             return walk(values, feasible, outside, undefined, active, start)
-        value, kept = walk(
-            values[..., None, :, :],
-            feasible[..., None, :],
-            jnp.moveaxis(outside, self.axis, -2),
-            jnp.moveaxis(undefined, self.axis, -2),
-            jnp.moveaxis(active, self.axis, -1),
-            jnp.arange(len(names), dtype=jnp.int32),
+
+        # one first node at a time: each walk reads the values at every node, so the
+        # memory of all at once would grow with the square of their number
+        def from_node(
+            reads: tuple[FloatND, BoolND, BoolND, IntND],
+        ) -> tuple[FloatND, BoolND]:
+            return walk(values, feasible, *reads)
+
+        value, kept = jax.lax.map(
+            from_node,
+            (
+                jnp.moveaxis(outside, self.axis, 0),
+                jnp.moveaxis(undefined, self.axis, 0),
+                jnp.moveaxis(active, self.axis, 0),
+                jnp.arange(len(names), dtype=jnp.int32),
+            ),
         )
-        return jnp.moveaxis(value, -2, self.axis), jnp.moveaxis(kept, -1, self.axis)
+        return jnp.moveaxis(value, 0, self.axis), jnp.moveaxis(kept, 0, self.axis)
 
 
 @dataclass(frozen=True, eq=False, kw_only=True)
@@ -935,6 +944,9 @@ class Answer:
         payoff = jnp.stack(payoffs, axis=-1)
         undefined_ = jnp.stack(undefined, axis=-1)
         eligible = active & jnp.all(jnp.stack(supported, axis=-1), axis=-1)
+        # a comparison with a NaN would read as a refusal to stay: the value is NaN
+        # instead, which reaches pylcm's check of the values
+        unknown = active & jnp.any(jnp.isnan(payoff), axis=-1)
         rule = cast("PCOnActions | PCOnWeight", self.rule)
         tie = rule.tie
         if isinstance(rule, PCOnActions):
@@ -958,9 +970,10 @@ class Answer:
             inside = tb.masked(table)
             kept = table.feas[..., 0] if table.feas is not None else feasible
             move = (eligible & ~kept) if self.full else jnp.zeros_like(kept)
+            value = jnp.where(move[..., None], payoff, inside)
             return (
-                jnp.where(move[..., None], payoff, inside),
-                kept | move,
+                jnp.where(unknown[..., None], jnp.nan, value),
+                kept | move | unknown,
             )
         # compared at the optimum: PCOnWeight
         if self.walk is not None:
@@ -978,8 +991,7 @@ class Answer:
             ) & feasible[..., None]
             kept = jnp.where(active, jnp.all(willing, axis=-1), feasible)
         move = (eligible & ~kept) if self.full else jnp.zeros_like(kept)
-        # without a defined objective no member prefers anything: a NaN reaches pylcm's
-        # check of the values, where a comparison with it would read as a refusal
+        # nor does a member prefer anything without a defined value of staying
         undecided = jnp.any(jnp.isnan(values), axis=-1)
         if self.walk is not None:
             undecided = jnp.any(
@@ -987,7 +999,7 @@ class Answer:
             )
         if start is not None:
             undecided = undecided | (_broadcast_lead(x=start, n=undecided.ndim) < 0)
-        undecided = jnp.broadcast_to(undecided, kept.shape)
+        undecided = jnp.broadcast_to(undecided, kept.shape) | unknown
         value = jnp.where(
             move[..., None], payoff, jnp.where(kept[..., None], inside, -jnp.inf)
         )
