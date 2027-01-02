@@ -5,6 +5,28 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `FactoredGridSearch` solves couples whose Pareto weight is a state
+
+- A regime with several members can use `FactoredGridSearch` with Pareto weights that
+  are functions of states, parameters, `age` and `period`. Before, they had to be
+  constants.
+- `PCOnWeight(state=...)`, which moves the Pareto weight before the members separate, can
+  use `FactoredGridSearch`, also in a couple formed by `Consent`. Before, it was refused.
+
+### Fix: `FactoredGridSearch` no longer separates a couple with an undefined objective
+
+- Under `PCOnWeight`, where a couple's objective was NaN at a feasible choice,
+  `FactoredGridSearch` took the members to refuse to stay and separated them. The solve
+  now stops with `InvalidValueFunctionError`.
+- The same holds under `PCOnWeight` and `PCOnActions` where the value of a member's
+  outside option or its `utility_adjustment` is NaN. Where only a formation by `Consent`
+  reached such a state, the single stayed single without an error.
+
+### `FactoredGridSearch` solves `ConditionalAction`
+
+- A regime with a `ConditionalAction` can use `FactoredGridSearch`. Before, it was
+  refused.
+
 ### `FactoredGridSearch` solves composition actions that see a destination's shocks
 
 - A composition action may observe a shock that only its destinations draw, and a regime

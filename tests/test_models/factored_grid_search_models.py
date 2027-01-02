@@ -17,6 +17,7 @@ from beartype import beartype
 import lcm
 from lcm import (
     AgeGrid,
+    ConditionalAction,
     DiscreteGrid,
     GridBreakpoint,
     IrregSpacedGrid,
@@ -108,6 +109,15 @@ class FormationRegimeId:
 class Work:
     no: ScalarInt
     yes: ScalarInt
+
+
+@categorical(ordered=True)
+class HerShare:
+    lowest: ScalarInt
+    low: ScalarInt
+    even: ScalarInt
+    high: ScalarInt
+    highest: ScalarInt
 
 
 @categorical(ordered=True)
@@ -724,6 +734,16 @@ def couple_model(
     }
 
 
+def couple_weight_parameter_model() -> ModelAndParams:
+    """The couple with a Pareto weight that is a parameter."""
+    model, params = couple_model(weights={"her": _weight_her, "him": _weight_him})
+    couple = cast("Mapping[str, UserParamsNode]", params["couple"])
+    return model, {
+        **params,
+        "couple": {**couple, "pareto_objective": {"pareto_weight": 0.35}},
+    }
+
+
 def joint_transition_couple_model() -> ModelAndParams:
     """The couple's wealth law as a windfall lottery whose odds depend on their work."""
     model, _ = couple_model(weights={"her": 0.6, "him": 0.4})
@@ -1126,6 +1146,205 @@ def observed_formation_model(variant: str) -> ModelAndParams:
     }
 
 
+def weight_state_model(*, variant: str, moves: bool = True) -> ModelAndParams:
+    """A couple whose Pareto weight is a state, `her_share`, and may move.
+
+    The couple splits its consumption, so the weight decides who consumes. Before a
+    member leaves, the weight moves toward that member (`PCOnWeight` with a state).
+    `variant` is one of:
+    - `"stay"`, `"leave"` ⇒ the rule's `tie`
+    - `"his_share"` ⇒ increasing nodes favour him
+    - `"no_rule"` ⇒ the members cannot separate; the weights are `"weight_params"`'s
+    - `"on_actions"` ⇒ `PCOnActions`: the weight is a state, which never moves
+    - `"available"` ⇒ where they may separate, and her cost of it, read the weight
+    - `"weight_params"` ⇒ the weights read wealth and a parameter besides
+    - `"own_shock"` ⇒ the couple draws `luck`, which her utility reads
+    - `"observed"` ⇒ the couple observes a shock that she draws when single
+
+    Without `moves`, the members separate where the weight would move.
+    """
+    base, base_params = divorce_model("weight_stay")
+    regimes = dict(base.user_regimes)
+    couple = regimes["couple"]
+    action = couple.composition_action
+    assert action is not None
+    luck = variant == "own_shock"
+    rule = lcm.PCOnWeight(
+        state="her_share",
+        increasing_favours="him" if variant == "his_share" else "her",
+        tie="leave" if variant == "leave" else "stay",
+    )
+    if not moves:
+        rule = lcm.PCOnWeight(tie=rule.tie)
+    her, him = (
+        (_rest_by_node, _share_by_node)
+        if variant == "his_share"
+        else (_share_by_node_and_wealth, _rest_by_node)
+        if variant in ("weight_params", "no_rule")
+        else (_share_by_node, _rest_by_node)
+    )
+    if variant == "available":
+        action = dataclasses.replace(
+            action,
+            available=_open_to_the_unequal,
+            destinations={
+                **action.destinations,
+                "her": dataclasses.replace(
+                    action.destinations["her"], utility_adjustment=_cost_by_share
+                ),
+            },
+        )
+    action = dataclasses.replace(
+        action,
+        rule=lcm.PCOnActions() if variant == "on_actions" else rule,
+        observes=("mood",) if variant == "observed" else (),
+    )
+    regimes["couple"] = dataclasses.replace(
+        couple,
+        states={**couple.states, "her_share": DiscreteGrid(category_class=HerShare)},
+        state_order=(*couple.state_order, "her_share"),
+        state_transitions={
+            **couple.state_transitions,
+            "her_share": lcm.fixed_transition("her_share"),
+        },
+        actions={
+            **couple.actions,
+            "split": LinSpacedGrid(start=0.2, stop=0.8, n_points=5),
+        },
+        action_order=(*couple.action_order, "split"),
+        functions={
+            "utility": lcm.CollectiveUtility(
+                utilities={
+                    "her": _her_part_lucky if luck else _her_part,
+                    "him": _his_part,
+                },
+                tie_order=("her", "him"),
+                objective=lcm.ParetoObjective(weights={"her": her, "him": him}),
+            )
+        },
+        shocks=("luck",) if luck else (),
+        composition_action=None if variant == "no_rule" else action,
+    )
+    if variant == "observed":
+        regimes["single_her"] = dataclasses.replace(
+            regimes["single_her"], shocks=("mood",), functions={"utility": _moody}
+        )
+    groups = {"own_shock": ("luck",), "observed": ("mood",)}.get(variant, ())
+    model = Model(
+        regimes=regimes,
+        ages=AGES,
+        regime_id_class=DivorceRegimeId,
+        initial_nodes={AGES.exact_values[0]: "couple"},
+        edges={
+            "couple": {"couple": (0, 1), "retired": (2,)},
+            "single_her": {"single_her": (0, 1), "dead": (2,)},
+            "single_him": {"single_him": (0, 1), "dead": (2,)},
+        },
+        shocks={k: group for k, group in _mood_and_luck().items() if k in groups},
+    )
+    interest = {"next_wealth": {"interest_rate": 0.03}}
+    cost = {"utility_adjustment": {"divorce_cost": 0.1}}
+    premium = {"premium": -0.5}
+    costs = {"him": cost} if variant == "available" else {"her": cost, "him": cost}
+    return model, {
+        "discount_factor": base_params["discount_factor"],
+        "couple": {
+            **interest,
+            "utility_her": premium,
+            "utility_him": premium,
+            **(
+                {"pareto_objective": {"tilt": 0.05}}
+                if variant in ("weight_params", "no_rule")
+                else {}
+            ),
+            **(
+                {}
+                if variant == "no_rule"
+                else {"composition_action": {"destinations": costs}}
+            ),
+        },
+        **(
+            {}
+            if variant == "no_rule"
+            else {"single_her": interest, "single_him": interest}
+        ),
+    }
+
+
+def weight_state_formation_model(*, variant: str, moves: bool = True) -> ModelAndParams:
+    """A formation by consent of a couple whose Pareto weight is a state.
+
+    Her wealth sets the node the couple starts from; before the two would not stay
+    together, the weight moves. She observes `mood` and `luck`, as in
+    `observed_formation_model`. `variant` is `"shared"` or `"all_draw"`. Without
+    `moves`, the couple cannot stay together where the weight would move.
+    """
+    base, params = observed_formation_model(variant)
+    regimes = dict(base.user_regimes)
+    couple, single = regimes["couple"], regimes["single_her"]
+    divorce, formation = couple.composition_action, single.composition_action
+    assert divorce is not None
+    assert formation is not None
+    destination = formation.destinations["self"]
+    regimes["couple"] = dataclasses.replace(
+        couple,
+        states={**couple.states, "her_share": DiscreteGrid(category_class=HerShare)},
+        state_order=(*couple.state_order, "her_share"),
+        state_transitions={
+            **couple.state_transitions,
+            "her_share": lcm.fixed_transition("her_share"),
+        },
+        actions={
+            **couple.actions,
+            "split": LinSpacedGrid(start=0.2, stop=0.8, n_points=5),
+        },
+        action_order=(*couple.action_order, "split"),
+        functions={
+            "utility": lcm.CollectiveUtility(
+                utilities={"her": _her_moody_part, "him": _his_part_alone},
+                tie_order=("her", "him"),
+                objective=lcm.ParetoObjective(
+                    weights={"her": _share_by_node, "him": _rest_by_node}
+                ),
+            )
+        },
+        composition_action=dataclasses.replace(
+            divorce,
+            rule=lcm.PCOnWeight(state="her_share", increasing_favours="her")
+            if moves
+            else lcm.PCOnWeight(),
+        ),
+    )
+    regimes["single_her"] = dataclasses.replace(
+        single,
+        composition_action=dataclasses.replace(
+            formation,
+            destinations={
+                "self": dataclasses.replace(
+                    destination,
+                    projection={
+                        "wealth": _identity_wealth,
+                        "her_share": _first_share,
+                    },
+                )
+            },
+        ),
+    )
+    singles = ("single_her", "single_him", "apart_her", "apart_him")
+    model = Model(
+        regimes=regimes,
+        ages=AGES,
+        regime_id_class=FormationRegimeId,
+        initial_nodes={AGES.exact_values[0]: ("single_her", "single_him")},
+        edges={
+            **{name: {name: (0, 1), "dead": (2,)} for name in singles},
+            "couple": {"couple": (0, 1), "retired": (2,)},
+        },
+        shocks=_mood_and_luck(),
+    )
+    return model, params
+
+
 def utility_variant_model(variant: str) -> ModelAndParams:
     """`alive` with a work choice, and a utility that tests one fact of the split.
 
@@ -1228,6 +1447,188 @@ def taste_shocks_six_actions_model() -> ModelAndParams:
         "discount_factor": 0.95,
         "alive": {"taste_shocks": {"scale": 1.0}},
     }
+
+
+def conditional_action_model(variant: str) -> ModelAndParams:
+    """Hours that are chosen only when working and pay a wage whatever `work` is.
+
+    Without the pin that `ConditionalAction` declares, an agent who does not work
+    would take the longest hours at no cost. `variant` is one of:
+    - `"plain"` ⇒ zero hours when not working
+    - `"interior"` ⇒ one hour when not working, a node inside a piecewise grid
+    - `"two_conditions"` ⇒ hours also need one of two shifts, whose grid lists values
+    - `"two_actions"` ⇒ an effort is conditional on working as well
+    - `"unread"` ⇒ as `"plain"`, with a conditional action that nothing else reads
+    - `"taste_shocks"` ⇒ taste shocks on `work`
+    - `"current_shocks"` ⇒ a current-period shock to wealth
+    - `"decoupled"` ⇒ one aggregator chooses and another is stored
+    """
+    actions: dict[str, DiscreteGrid | lcm.grids.ContinuousGrid] = {
+        "work": DiscreteGrid(category_class=Work),
+        "hours": _hours_when_working(),
+        "consumption": CONSUMPTION,
+    }
+    alive = dataclasses.replace(
+        _alive(law=_next_wealth_hours),
+        functions={"utility": _utility_hours},
+        actions=actions,
+        action_order=tuple(actions),
+    )
+    params = _interest_params()
+    shocks = None
+    if variant == "interior":
+        actions["hours"] = ConditionalAction(
+            grid=PiecewiseLinSpacedGrid(
+                start=0.0,
+                stop=3.0,
+                breakpoints=(GridBreakpoint(value=1.0, owner="left"),),
+                points_per_segment=(3, 3),
+            ),
+            active_when={"work": Work.yes},
+            inactive_value=1.0,
+        )
+    if variant == "two_conditions":
+        actions["shift"] = DiscreteGrid(values=jnp.array([0, 8, 12]))
+        actions["hours"] = ConditionalAction(
+            grid=LinSpacedGrid(start=0.0, stop=3.0, n_points=4),
+            active_when={"work": Work.yes, "shift": (8, 12)},
+            inactive_value=0.0,
+        )
+        alive = dataclasses.replace(alive, functions={"utility": _utility_shift})
+    if variant == "two_actions":
+        actions["effort"] = _hours_when_working()
+        alive = dataclasses.replace(alive, functions={"utility": _utility_hours_effort})
+    if variant == "unread":
+        actions["effort"] = _hours_when_working()
+    if variant == "taste_shocks":
+        alive = dataclasses.replace(alive, taste_shocks=lcm.ExtremeValueTasteShocks())
+        params = _interest_params(alive={"taste_shocks": {"scale": 0.5}})
+    if variant == "current_shocks":
+        group, _ = _shock_groups()["lognormal"]
+        shocks = {"risk": group}
+        alive = dataclasses.replace(
+            alive,
+            shocks=("risk",),
+            state_transitions={"wealth": _next_wealth_hours_shock},
+        )
+    if variant == "decoupled":
+        aggregator, aggregator_params = AGGREGATORS["decoupled"]
+        alive = dataclasses.replace(alive, koopmans_aggregator=aggregator)
+        params = {
+            "alive": {
+                "next_wealth": {"interest_rate": 0.03},
+                "koopmans_aggregator": aggregator_params,
+            }
+        }
+    alive = dataclasses.replace(alive, actions=actions, action_order=tuple(actions))
+    return _model(alive=alive, shocks=shocks), params
+
+
+def conditional_action_divorce_model() -> ModelAndParams:
+    """The divorce model whose couple and singles choose hours only when working."""
+    base, params = divorce_model("actions_stay")
+    regimes = dict(base.user_regimes)
+    regimes["couple"] = dataclasses.replace(
+        regimes["couple"],
+        actions={**regimes["couple"].actions, "hours": _hours_when_working()},
+        action_order=(*regimes["couple"].action_order, "hours"),
+        state_transitions={"wealth": _next_wealth_couple_hours},
+    )
+    for name in ("single_her", "single_him"):
+        regimes[name] = dataclasses.replace(
+            regimes[name],
+            actions={
+                "work": DiscreteGrid(category_class=Work),
+                "hours": _hours_when_working(),
+                "consumption": CONSUMPTION,
+            },
+            action_order=("work", "hours", "consumption"),
+            state_transitions={"wealth": _next_wealth_hours},
+            functions={"utility": _utility_hours},
+        )
+    model = Model(
+        regimes=regimes,
+        ages=AGES,
+        regime_id_class=DivorceRegimeId,
+        initial_nodes={AGES.exact_values[0]: "couple"},
+        edges={
+            "couple": {"couple": (0, 1), "retired": (2,)},
+            "single_her": {"single_her": (0, 1), "dead": (2,)},
+            "single_him": {"single_him": (0, 1), "dead": (2,)},
+        },
+    )
+    return model, params
+
+
+def _hours_when_working() -> ConditionalAction:
+    return ConditionalAction(
+        grid=LinSpacedGrid(start=0.0, stop=3.0, n_points=4),
+        active_when={"work": Work.yes},
+        inactive_value=0.0,
+    )
+
+
+def _next_wealth_hours(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    hours: ContinuousAction,
+    interest_rate: float,
+) -> ContinuousState:
+    return (1 + interest_rate) * (wealth - consumption) + 0.5 + 0.6 * hours
+
+
+def _next_wealth_hours_shock(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    hours: ContinuousAction,
+    income: FloatND,
+    interest_rate: float,
+) -> ContinuousState:
+    return (1 + interest_rate) * (wealth - consumption) + 0.5 + income * (1 + hours)
+
+
+def _next_wealth_couple_hours(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    hours: ContinuousAction,
+    income: ContinuousState,
+    interest_rate: float,
+) -> ContinuousState:
+    earnings = jnp.exp(income) * (0.5 + 0.6 * hours)
+    return (1 + interest_rate) * (wealth - consumption) + earnings
+
+
+def _utility_hours(
+    *, consumption: ContinuousAction, work: DiscreteAction, hours: ContinuousAction
+) -> FloatND:
+    return jnp.log(consumption) - work * (0.1 + 0.05 * hours**2)
+
+
+def _utility_shift(
+    *,
+    consumption: ContinuousAction,
+    work: DiscreteAction,
+    hours: ContinuousAction,
+    shift: DiscreteAction,
+) -> FloatND:
+    return jnp.log(consumption) - work * (0.1 + 0.05 * hours**2) - 0.02 * shift * hours
+
+
+def _utility_hours_effort(
+    *,
+    consumption: ContinuousAction,
+    work: DiscreteAction,
+    hours: ContinuousAction,
+    effort: ContinuousAction,
+) -> FloatND:
+    return (
+        jnp.log(consumption)
+        + 0.1 * effort
+        - work * (0.1 + 0.05 * hours**2 + 0.04 * effort**2)
+    )
 
 
 def _next_wealth_effort(
@@ -1731,6 +2132,95 @@ def _divorce_cost(*, divorce_cost: float) -> FloatND:
 def wealth_weight(*, wealth: ContinuousState) -> FloatND:
     """A Pareto weight that grows with the couple's wealth."""
     return wealth / 10
+
+
+def _weight_her(*, pareto_weight: float) -> FloatND:
+    return jnp.asarray(pareto_weight)
+
+
+def _weight_him(*, pareto_weight: float) -> FloatND:
+    return jnp.asarray(1.0 - pareto_weight)
+
+
+def weight_by_age(*, age: float, wealth: ContinuousState) -> FloatND:
+    """A Pareto weight that grows with age and with the couple's wealth."""
+    return 0.2 + 0.3 * age + wealth / 20
+
+
+def weight_by_period(*, period: Period) -> FloatND:
+    """A Pareto weight that falls over the periods."""
+    return 1.0 / (1.0 + period)
+
+
+def _share_by_node(*, her_share: DiscreteState) -> FloatND:
+    return 0.1 + 0.2 * her_share
+
+
+def _rest_by_node(*, her_share: DiscreteState) -> FloatND:
+    return 0.9 - 0.2 * her_share
+
+
+def _share_by_node_and_wealth(
+    *, her_share: DiscreteState, wealth: ContinuousState, tilt: float
+) -> FloatND:
+    return 0.1 + 0.2 * her_share + tilt * wealth
+
+
+def _first_share(*, wealth: ContinuousState) -> DiscreteState:
+    return jnp.where(wealth < 4.0, 0, jnp.where(wealth < 8.0, 2, 4)).astype(jnp.int32)
+
+
+def _open_to_the_unequal(
+    *, her_share: DiscreteState, wealth: ContinuousState
+) -> BoolND:
+    return (her_share != 2) | (wealth > 5.0)
+
+
+def _cost_by_share(*, her_share: DiscreteState) -> FloatND:
+    return -0.1 * her_share
+
+
+def _her_part(
+    *,
+    consumption: ContinuousAction,
+    split: ContinuousAction,
+    work: DiscreteAction,
+    premium: float,
+) -> FloatND:
+    return jnp.log(split * consumption) - 0.3 * work + premium
+
+
+def _her_part_lucky(
+    *,
+    consumption: ContinuousAction,
+    split: ContinuousAction,
+    work: DiscreteAction,
+    premium: float,
+    luck: DiscreteState,
+) -> FloatND:
+    return jnp.log(split * consumption) * (1.0 + luck) - 0.3 * work + premium
+
+
+def _his_part(
+    *,
+    consumption: ContinuousAction,
+    split: ContinuousAction,
+    work: DiscreteAction,
+    premium: float,
+) -> FloatND:
+    return jnp.sqrt((1.0 - split) * consumption) - 0.1 * work + premium
+
+
+def _her_moody_part(
+    *, consumption: ContinuousAction, split: ContinuousAction, mood: FloatND
+) -> FloatND:
+    return jnp.log(split * consumption) + 0.8 + 0.5 * mood
+
+
+def _his_part_alone(
+    *, consumption: ContinuousAction, split: ContinuousAction
+) -> FloatND:
+    return jnp.log((1.0 - split) * consumption) + 0.8
 
 
 def _bequest_her(*, wealth: ContinuousState) -> FloatND:

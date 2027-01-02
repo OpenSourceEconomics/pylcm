@@ -534,9 +534,8 @@ Each of these raises at `Regime` construction, naming the regime slot to change:
   counterparty.
 - **A solver that does not support several members, in a regime with several members.**
   The members' joint argmax and the per-member value readout run over the action
-  product: `GridSearch` evaluates it whole, `FactoredGridSearch` in factored steps
-  (constant Pareto weights, no taste shocks). A regime with one member can use an
-  endogenous-grid solver.
+  product: `GridSearch` evaluates it whole, `FactoredGridSearch` in factored steps (no
+  taste shocks). A regime with one member can use an endogenous-grid solver.
 
 The **source** regime of a gated transition, whether or not it is collective, declares
 no taste shocks, no nonlinear certainty equivalent and no solver other than

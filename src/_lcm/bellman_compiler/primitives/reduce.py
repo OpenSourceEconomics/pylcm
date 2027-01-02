@@ -15,13 +15,20 @@ import jax
 import jax.numpy as jnp
 
 from _lcm.bellman_compiler.ir.algebra import Semiring
-from _lcm.bellman_compiler.ir.graph import MEMBER, PROFILE, VarName
+from _lcm.bellman_compiler.ir.graph import (
+    MEMBER,
+    PROFILE,
+    BellmanIR,
+    ParetoFunction,
+    VarName,
+)
 from _lcm.bellman_compiler.ir.steps import Step
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import (
     Env,
     EnvTable,
     as_table,
+    member_weights,
     slice_table,
     value_of,
 )
@@ -29,8 +36,9 @@ from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
     masked_table_bytes,
+    reduced_axes,
 )
-from lcm.typing import FloatND, LoopIndex, ValueND
+from lcm.typing import BoolND, FloatND, LoopIndex, ValueND
 
 
 def _added(*, ctx: EvalContext, step: Step, env: Env) -> tb.Table:
@@ -86,13 +94,46 @@ def _members(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
             semiring=semiring,
             scale=semiring.scale_value(params=ctx.params),
         )
+    weights, axes = member_weights(
+        pareto=ctx.ir.pareto, grids=ctx.grids, period=ctx.period, params=ctx.params
+    )
+    if not set(axes) <= set(added.axes):
+        # the members' values are the same along a state only their weights read
+        target = tb.union(added.axes, axes, order=ctx.order)
+        shape = tuple(ctx.grids[a].shape[0] if a in axes else 1 for a in target)
+        added = tb.Table(
+            _along(x=value_of(added), axes=added.axes, target=target, shape=shape),
+            target,
+            None
+            if added.feas is None
+            else _along(x=added.feas, axes=added.axes, target=target, shape=shape),
+        )
     table, _ = tb.collective_max(
         t=added,
         axes_out=step.axes,
         member=MEMBER,
-        weights=ctx.ir.pareto,
+        weights=weights,
+        weight_axes=axes,
     )
     return table
+
+
+def _along[T: (ValueND, BoolND)](
+    *, x: T, axes: tb.Axes, target: tb.Axes, shape: tuple[int, ...]
+) -> T:
+    """Return `x` over `target`, repeated along the axes `shape` gives a length."""
+    wide = tb.expand(x=x, axes=axes, target=target)
+    return jnp.broadcast_to(wide, jnp.broadcast_shapes(wide.shape, shape))
+
+
+def _max_axes(
+    *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]
+) -> tuple[VarName, ...]:
+    """The inputs' joint axes less the reduced ones, and the Pareto weights' states."""
+    axes = reduced_axes(ir=ir, step=step, inputs=inputs)
+    if MEMBER in axes and isinstance(ir.pareto, ParetoFunction):
+        return ir.order((*axes, *ir.pareto.scope))
+    return axes
 
 
 def _decoupled(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
@@ -183,6 +224,7 @@ def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
 
 PRIMITIVE = Primitive(
     kind="max",
+    abstract_eval=_max_axes,
     table_bytes=masked_table_bytes,
     impl=_impl,
     members=_members,

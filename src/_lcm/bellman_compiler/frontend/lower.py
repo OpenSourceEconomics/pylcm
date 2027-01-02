@@ -15,12 +15,13 @@ bodies, the lottery feeds) is the frozen `FrontEnd`, whose methods the rules and
 solver call later through the IR's hooks.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-from dags import get_free_arguments
+from dags import get_free_arguments, with_signature
 from numpy.typing import DTypeLike
 
 from _lcm.bellman_compiler.frontend.aggregators import (
@@ -33,6 +34,7 @@ from _lcm.bellman_compiler.frontend.aggregators import (
 from _lcm.bellman_compiler.frontend.binding import (
     Bound,
     Pick,
+    bind,
     is_discrete,
     is_transition_weight,
     regime_functions,
@@ -75,6 +77,7 @@ from _lcm.bellman_compiler.ir.graph import (
     JointCoordinate,
     Lottery,
     LoweringHooks,
+    ParetoFunction,
     Var,
     VarKind,
     VarName,
@@ -86,14 +89,19 @@ from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.grids import Grid
 from _lcm.params.edges import process_param_names
 from _lcm.processes.base import _ContinuousStochasticProcess
-from _lcm.regime_building.collective import build_pareto_weights, member_name
+from _lcm.regime_building.collective import (
+    PARETO_OBJECTIVE_ENTRY,
+    build_pareto_weights,
+    member_name,
+)
 from _lcm.solution.contract import one_member_utility_name
-from _lcm.typing import ReferenceName
+from _lcm.typing import ParamsLeaf, ReferenceName
 from _lcm.utils.containers import unique_in_order
 from lcm.grids import (
     IrregSpacedGrid,
 )
 from lcm.typing import (
+    FloatND,
     FunctionName,
     ParameterName,
     RegimeName,
@@ -655,14 +663,13 @@ def _utility(*, front: FrontEnd, ir: BellmanIR, name: FunctionName) -> BellmanIR
     members = tuple(front.ctx.user.members)
     if not carries_member_axis(members):
         return _add(front=front, ir=ir, fid="u0", kind="term", name=name)
-    ir = _members(ctx=front.ctx, ir=ir, members=members)
+    ir = _members(front=front, ir=ir, members=members)
     return _member_utilities(front=front, ir=ir)
 
 
-def _members(
-    *, ctx: ModelContext, ir: BellmanIR, members: tuple[str, ...]
-) -> BellmanIR:
+def _members(*, front: FrontEnd, ir: BellmanIR, members: tuple[str, ...]) -> BellmanIR:
     """Give a regime with several members its member axis and Pareto weights."""
+    ctx = front.ctx
     regime = ctx.regime
     if ctx.user.taste_shocks is not None:
         msg = f"{regime}: taste shocks in a regime with several members"
@@ -670,21 +677,48 @@ def _members(
     weights = build_pareto_weights(
         objective=ctx.user.pareto_objective,
         members=members,
-        state_names=frozenset(ctx.state_names),
+        # the regime's own states: a destination's are functions of the source's here
+        state_names=frozenset(ctx.user.states),
+    )
+    ir = replace(
+        _with_axis(ir=ir, axis=MEMBER, kind="member", entries=members), members=members
     )
     if weights.arg_names:
-        msg = (
-            f"{regime}: Pareto weights that read {list(weights.arg_names)} (only "
-            "constant weights are lowered)"
+        name = PARETO_OBJECTIVE_ENTRY
+        fn = bind(
+            fn=_in_member_order(compute=weights.compute, members=members),
+            name=name,
+            ctx=ctx,
+            dag_names=frozenset(ctx.functions),
         )
-        raise NotRepresentable(msg)
+        reads = get_free_arguments(fn, return_immutables=True)
+        return replace(
+            ir,
+            pareto=ParetoFunction(
+                fn=front.compose(
+                    vars=ir.vars, target=name, extra=frozendict({name: fn})
+                ),
+                scope=front.inputs_scope(deps=frozenset(reads) - {"period", "age"}),
+            ),
+        )
     # pylcm refuses negative and all-zero weights when the regime is declared
     computed = weights.compute()
-    return replace(
-        _with_axis(ir=ir, axis=MEMBER, kind="member", entries=members),
-        members=members,
-        pareto=tuple(float(computed[m]) for m in members),
-    )
+    return replace(ir, pareto=tuple(float(computed[m]) for m in members))
+
+
+def _in_member_order(
+    *, compute: Callable[..., frozendict[str, FloatND]], members: tuple[str, ...]
+) -> Callable[..., FloatND]:
+    """Return the members' weights as one array, in member order."""
+
+    @with_signature(args=list(get_free_arguments(compute, return_immutables=True)))
+    def weights(**kwargs: ParamsLeaf) -> FloatND:
+        computed = compute(**kwargs)
+        return jnp.stack(
+            [jnp.asarray(computed[member], dtype=float) for member in members]
+        )
+
+    return weights
 
 
 def _with_axis(

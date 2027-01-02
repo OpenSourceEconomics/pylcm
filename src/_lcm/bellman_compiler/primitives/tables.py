@@ -315,13 +315,20 @@ def stored_value(*, t: Table, profile: VarName) -> Table:
 
 
 def collective_max(
-    *, t: Table, axes_out: Axes, member: VarName, weights: tuple[float, ...]
+    *,
+    t: Table,
+    axes_out: Axes,
+    member: VarName,
+    weights: tuple[float | FloatND, ...],
+    weight_axes: Axes = (),
 ) -> tuple[Table, ArgmaxTables]:
     """Return the members' values at their common choice, and that choice.
 
-    `t` carries the member axis `member`. The choice maximizes the Pareto-weighted
-    objective over the reduced axes, flattened in the table's axis order; ties go to
-    the members' values in member order, then to the first entry, as GridSearch's
+    `t` carries the member axis `member`. Each member's weight is a number, or a table
+    over `weight_axes`, which `t` carries and no step reduces. The choice maximizes the
+    Pareto-weighted objective over the reduced axes, flattened in the table's axis
+    order; ties go to the members' values in member order, then to the first entry, as
+    GridSearch's
     collective readout (`collective_argmax_and_readout`). Every member's value is
     its own at that choice. A NaN objective at a feasible entry makes every member's
     value NaN; a cell with no feasible entry is infeasible (-inf).
@@ -352,11 +359,18 @@ def collective_max(
         raise ExecutionPlanningError(msg)
     q = v.reshape((*lead, -1, v.shape[-1]))
     feasible = f.reshape(q.shape)[..., 0]
+    lead_axes = tuple(t.axes[i] for i in kept)
     objective = sum_in_value_order(
         values=jnp.stack(
             [
                 zero_safe_weighted_term(
-                    weight=jnp.asarray(w, dtype=q.dtype),
+                    weight=expand(
+                        x=jnp.asarray(w, dtype=q.dtype),
+                        axes=weight_axes,
+                        target=lead_axes,
+                    )[..., None]
+                    if weight_axes
+                    else jnp.asarray(w, dtype=q.dtype),
                     value=q[..., k],
                     subnormal_is_accounted_for=False,
                 )
@@ -378,7 +392,7 @@ def collective_max(
         undefined[..., None], jnp.nan, jnp.where(none[..., None], -jnp.inf, values)
     )
     feas = jnp.broadcast_to(~none[..., None], values.shape)
-    names = (*(t.axes[i] for i in kept), member)
+    names = (*lead_axes, member)
     out_axes = tuple(a for a in t.axes if a in names)
     perm = [names.index(a) for a in out_axes]
     choice = jnp.where(undefined | none, 0, flat)
@@ -386,7 +400,7 @@ def collective_max(
     return (
         Table(jnp.transpose(values, perm), out_axes, jnp.transpose(feas, perm)),
         (
-            tuple(t.axes[i] for i in kept),
+            lead_axes,
             frozendict({t.axes[r]: ix for r, ix in zip(red, idx, strict=True)}),
         ),
     )

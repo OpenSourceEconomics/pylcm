@@ -136,6 +136,7 @@ from lcm.typing import (
     ValueND,
 )
 from tests.conftest import DECIMAL_PRECISION, X64_ENABLED, assert_agrees_to_ulp
+from tests.solution import test_renegotiation
 from tests.test_models import factored_grid_search_models as fm
 from tests.test_models import processes
 
@@ -284,6 +285,13 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
         ),
         "two_targets": fm.two_target_model,
         "couple_equal_weights": fm.couple_model,
+        "couple_wealth_weight": lambda: fm.couple_model(
+            weights={"her": fm.wealth_weight, "him": 0.5}
+        ),
+        "couple_weight_parameter": fm.couple_weight_parameter_model,
+        "couple_weight_time": lambda: fm.couple_model(
+            weights={"her": fm.weight_by_age, "him": fm.weight_by_period}
+        ),
         "couple_pareto_weights": lambda: fm.couple_model(
             weights={"her": 0.6, "him": 0.4}
         ),
@@ -333,8 +341,56 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
         | _review_models()
         | _staged_models()
         | _aggregator_models()
+        | _conditional_action_models()
+        | _weight_state_models()
         | {"term_indexed": fm.indexed_term_model}
     )
+
+
+def _weight_state_models() -> dict[str, Callable[[], ModelAndParams]]:
+    """Couples whose Pareto weight is a state, which may move before they separate."""
+    couples = (
+        "stay",
+        "leave",
+        "his_share",
+        "no_rule",
+        "on_actions",
+        "available",
+        "weight_params",
+        "own_shock",
+        "observed",
+    )
+    return {
+        f"weight_state_{variant}": functools.partial(
+            fm.weight_state_model, variant=variant
+        )
+        for variant in couples
+    } | {
+        f"weight_state_formation_{variant}": functools.partial(
+            fm.weight_state_formation_model, variant=variant
+        )
+        for variant in ("shared", "all_draw")
+    }
+
+
+def _conditional_action_models() -> dict[str, Callable[[], ModelAndParams]]:
+    """Models with an action that is active under some discrete actions only."""
+    variants = (
+        "plain",
+        "interior",
+        "two_conditions",
+        "two_actions",
+        "unread",
+        "taste_shocks",
+        "current_shocks",
+        "decoupled",
+    )
+    return {
+        f"conditional_action_{variant}": lambda variant=variant: (
+            fm.conditional_action_model(variant)
+        )
+        for variant in variants
+    } | {"conditional_action_divorce": fm.conditional_action_divorce_model}
 
 
 def _staged_models() -> dict[str, Callable[[], ModelAndParams]]:
@@ -511,6 +567,8 @@ SIMULATED = (
     "aggregator_phased",
     "aggregator_taste_shocks_decoupled",
     "collective_household",
+    "conditional_action_interior",
+    "conditional_action_two_conditions",
     "joint_transition_callable",
     "joint_transition_couple",
     "joint_transition_literal",
@@ -534,6 +592,7 @@ SIMULATED = (
     "switching_cost",
     "taste_shocks_toy",
     "tiny",
+    "weight_state_stay",
 )
 
 
@@ -577,6 +636,8 @@ LOOPED = (
     "switching_cost",
     "taste_shocks_toy",
     "two_targets",
+    "weight_state_no_rule",
+    "weight_state_stay",
 )
 
 
@@ -624,6 +685,7 @@ CANDIDATES: dict[str, tuple[str, tuple[rules.RuleName, ...]]] = {
     "aggregator_decoupled_brute_force": ("aggregator_decoupled", rules.ALL_RULES),
     "aggregator_decoupled_curved": ("aggregator_decoupled_curved", ()),
     "aggregator_taste_shocks_decoupled": ("aggregator_taste_shocks_decoupled", ()),
+    "conditional_action_two_actions": ("conditional_action_two_actions", ()),
     "couple_pareto_weights": ("couple_pareto_weights", ()),
     "current_shocks_two": ("current_shocks_two", ()),
     # every factor over the full product: the current shocks' weight still spans
@@ -639,6 +701,8 @@ CANDIDATES: dict[str, tuple[str, tuple[rules.RuleName, ...]]] = {
     "taste_shocks_six_actions": ("taste_shocks_six_actions", ()),
     "taste_shocks_toy": ("taste_shocks_toy", ()),
     "two_targets": ("two_targets", ()),
+    "weight_state_no_rule": ("weight_state_no_rule", ()),
+    "weight_state_no_rule_brute_force": ("weight_state_no_rule", rules.ALL_RULES),
 }
 
 # The candidate case in which each rule must apply to at least one admitted plan.
@@ -842,17 +906,13 @@ def test_an_ar1_read_far_off_the_grid_agrees_with_grid_search_to_its_conditionin
             },
             "MutualConsent",
         ),
-        (
-            {"rule": PCOnWeight(state="weight", increasing_favours="her")},
-            "Pareto-weight state",
-        ),
         ({"nodes": MonteCarlo(n=4, seed=0)}, "`nodes`"),
     ],
 )
 def test_a_composition_action_beyond_the_lowered_rules_is_refused(
-    *, change: Mapping[str, MutualConsent | PCOnWeight | MonteCarlo], match: str
+    *, change: Mapping[str, MutualConsent | MonteCarlo], match: str
 ) -> None:
-    """Mutual consent, a Pareto-weight state and sampled outside options are refused."""
+    """Mutual consent and sampled outside options are refused."""
     model, _ = fm.divorce_model("actions_stay")
     regimes = dict(model.user_regimes)
     couple = regimes["couple"]
@@ -888,6 +948,28 @@ def test_the_refusal_names_every_unsupported_action(
         "'first' declares off_grid='raise' (needs GridSearch's landing counts); "
         "'second' declares off_grid='raise' (needs GridSearch's landing counts)"
     )
+
+
+def test_the_grid_inside_a_conditional_action_is_checked() -> None:
+    """A conditional action does not hide a grid the solver does not support."""
+    regime = Regime(
+        actions={
+            "work": DiscreteGrid(category_class=fm.Work),
+            "hours": lcm.ConditionalAction(
+                grid=LinSpacedGrid(start=0, stop=1, n_points=2, off_grid="raise"),
+                active_when={"work": fm.Work.yes},
+                inactive_value=0.0,
+            ),
+        },
+        functions={"utility": _hours_alone},
+    )
+    assert unsupported(regime) == (
+        "'hours' declares off_grid='raise' (needs GridSearch's landing counts)"
+    )
+
+
+def _hours_alone(*, hours: FloatND) -> FloatND:
+    return hours
 
 
 @lcm.categorical(ordered=False)
@@ -1324,12 +1406,332 @@ def test_a_composition_action_into_another_stage_is_refused() -> None:
     assert "another stage" in reason
 
 
-def test_pareto_weights_that_read_a_state_are_refused() -> None:
-    """Only constant Pareto weights are lowered: a weight over wealth is refused."""
+@pytest.mark.parametrize(
+    ("build", "regime"),
+    [
+        (functools.partial(fm.weight_state_model, variant="stay"), "couple"),
+        (
+            functools.partial(fm.weight_state_formation_model, variant="all_draw"),
+            "single_her",
+        ),
+    ],
+    ids=["couple", "formation"],
+)
+def test_the_pareto_weight_moves_before_the_members_separate(
+    *, build: Callable[..., ModelAndParams], regime: RegimeName
+) -> None:
+    """Some couples stay together at another weight and would separate at their own."""
     with _factored_regimes():
-        model, params = fm.couple_model(weights={"her": fm.wealth_weight, "him": 0.5})
-    with pytest.raises(UnsupportedModelError, match="Pareto weights that read"):
-        model.solve(params=params, log_level="off")
+        model, params = build()
+        still, _ = build(moves=False)
+    moved = _values(model=model, params=params)
+    separated = _values(model=still, params=params)
+    gains = [
+        np.nan_to_num(moved[key] - separated[key], posinf=0.0)
+        for key in moved
+        if regime in key
+    ]
+    assert max(np.max(gain) for gain in gains) > 0.01
+
+
+@pytest.mark.parametrize("tie", ["stay", "leave"])
+@pytest.mark.parametrize(
+    "values",
+    [
+        ((-3, 4), (-1, 3), (1, 2), (2, 1)),
+        ((1, 2), (2, 1), (3, -1), (4, -3)),
+        ((-1, -1), (1, 1), (2, 2), (-2, -2)),
+        ((-2, 3), (-1, -1), (2, 2), (3, 1)),
+        ((1, 1), (0, 2), (2, 0), (1, 1)),
+    ],
+)
+def test_the_pareto_weight_walks_as_the_reference_does(
+    *, values: tuple[tuple[int, int], ...], tie: Literal["stay", "leave"]
+) -> None:
+    """The couple stays at the first node both accept, and never crosses a refusal."""
+    nodes = [
+        test_renegotiation._reference_node(values=values, incumbent=i, tie=tie)
+        for i in range(len(values))
+    ]
+    with _factored_regimes():
+        model = test_renegotiation._model(values=values, tie=tie)
+    solution = model.solve(params={}, log_level="off")
+    np.testing.assert_array_equal(
+        solution.values[0]["couple"],
+        [(0, 0) if node is None else values[node] for node in nodes],
+    )
+
+
+@pytest.mark.parametrize("moves", [True, False])
+def test_an_undefined_objective_is_no_refusal_to_stay(*, moves: bool) -> None:
+    """A couple whose objective is NaN at a feasible choice does not separate silently.
+
+    `GridSearch` stops such a solve too, naming the value it cannot compute.
+    """
+    case = test_renegotiation.NativeCase(name="nan", n=2, bad=1, kind="undefined_alt")
+    with _factored_regimes():
+        model = test_renegotiation.build_model(case=case)
+        if not moves:
+            couple = model.user_regimes["couple"]
+            action = couple.composition_action
+            assert action is not None
+            model = Model(
+                regimes={
+                    **model.user_regimes,
+                    "couple": dataclasses.replace(
+                        couple,
+                        composition_action=dataclasses.replace(
+                            action, rule=PCOnWeight()
+                        ),
+                    ),
+                },
+                n_periods=1,
+                edges={},
+                initial_nodes=InitialNodes(by_period={0: "couple"}),
+                regime_id_class=test_renegotiation.Household,
+            )
+    with pytest.raises(InvalidValueFunctionError):
+        model.solve(params={}, log_level="off", runtime_checks=True)
+
+
+@pytest.mark.parametrize("moves", [True, False])
+def test_an_undefined_value_of_a_member_without_weight_is_no_refusal(
+    *, moves: bool
+) -> None:
+    """A NaN of the member with Pareto weight zero stops the solve as well.
+
+    The household's objective does not read that member's value, so it stays finite.
+    """
+    with _factored_regimes():
+        base = test_renegotiation._model(values=((5, 5), (5, 5)))
+        couple = base.user_regimes["couple"]
+        action = couple.composition_action
+        assert action is not None
+        model = Model(
+            regimes={
+                **base.user_regimes,
+                "couple": dataclasses.replace(
+                    couple,
+                    functions={
+                        "utility": lcm.CollectiveUtility(
+                            utilities={"f": _undefined_at_first_node, "m": _five},
+                            tie_order=("f", "m"),
+                            objective=lcm.ParetoObjective(
+                                weights={"f": _node_share, "m": _node_rest}
+                            ),
+                        )
+                    },
+                    composition_action=action
+                    if moves
+                    else dataclasses.replace(action, rule=PCOnWeight()),
+                ),
+            },
+            n_periods=1,
+            edges={},
+            initial_nodes=InitialNodes(by_period={0: "couple"}),
+            regime_id_class=test_renegotiation._Household,
+        )
+    with pytest.raises(InvalidValueFunctionError):
+        model.solve(params={}, log_level="off", runtime_checks=True)
+
+
+def _undefined_at_first_node(*, mu: DiscreteState, choice: DiscreteAction) -> FloatND:
+    return jnp.where(mu == 0, jnp.nan, 5.0 + 0.0 * choice)
+
+
+def _five(*, choice: DiscreteAction) -> FloatND:
+    return 5.0 + 0.0 * choice
+
+
+def _node_share(*, mu: DiscreteState) -> FloatND:
+    return 1.0 * mu
+
+
+def _node_rest(*, mu: DiscreteState) -> FloatND:
+    return 1.0 - mu
+
+
+@pytest.mark.parametrize(
+    ("undefined", "rule"),
+    [
+        ("couple", None),
+        ("counterparty", None),
+        ("first_node", None),
+        ("outside", None),
+        ("outside", PCOnWeight()),
+        ("outside", PCOnActions()),
+        ("adjustment", None),
+        ("adjustment", PCOnActions()),
+    ],
+)
+def test_an_undefined_formation_is_no_refusal_to_form(
+    *, undefined: str, rule: PCOnWeight | PCOnActions | None
+) -> None:
+    """A single does not stay single silently where the formation is undefined.
+
+    The couple's or the counterparty's utility, her outside option once in the couple or
+    her cost of leaving it is NaN at a state only the projection reaches, or the
+    couple's first Pareto weight is no node of its grid. `rule` replaces the couple's
+    rule for staying together, which moves the Pareto weight.
+    """
+    with _factored_regimes():
+        model, params = _undefined_formation_model(undefined=undefined, divorce=rule)
+    with pytest.raises(InvalidValueFunctionError, match="single_her"):
+        model.solve(params=params, log_level="off", runtime_checks=True)
+
+
+def test_a_first_node_off_the_grid_is_unread_where_no_couple_can_form() -> None:
+    """The first Pareto weight may be undefined where the formation is unavailable."""
+    with _factored_regimes():
+        model, params = _undefined_formation_model(
+            undefined="first_node", available=_poor
+        )
+    values = _values(model=model, params=params)
+    assert all(not np.isnan(value).any() for value in values.values())
+
+
+def _undefined_formation_model(
+    *,
+    undefined: str,
+    available: Callable[..., BoolND] | None = None,
+    divorce: PCOnWeight | PCOnActions | None = None,
+) -> fm.ModelAndParams:
+    """A formation that is undefined at her highest wealth."""
+    base, params = fm.weight_state_formation_model(variant="shared")
+    regimes = dict(base.user_regimes)
+    single, couple = regimes["single_her"], regimes["couple"]
+    action = single.composition_action
+    assert action is not None
+    assert isinstance(action.rule, Consent)
+    destination = action.destinations["self"]
+    projection = dict(
+        cast("Mapping[str, Callable[..., FloatND]]", destination.projection)
+    )
+    rule = action.rule
+    if undefined == "couple":
+        projection["wealth"] = _richer
+        utility = couple.functions["utility"]
+        assert isinstance(utility, lcm.CollectiveUtility)
+        regimes["couple"] = dataclasses.replace(
+            couple,
+            functions={
+                "utility": dataclasses.replace(
+                    utility,
+                    utilities={**utility.utilities, "him": _his_part_up_to_ten},
+                )
+            },
+        )
+    if undefined in ("outside", "adjustment"):
+        projection["wealth"] = _richer
+        leaving = couple.composition_action
+        assert leaving is not None
+        if undefined == "outside":
+            regimes["apart_her"] = dataclasses.replace(
+                regimes["apart_her"], functions={"utility": _moody_up_to_ten}
+            )
+        else:
+            her = dataclasses.replace(
+                leaving.destinations["her"], utility_adjustment=_cost_up_to_ten
+            )
+            leaving = dataclasses.replace(
+                leaving, destinations={**leaving.destinations, "her": her}
+            )
+        regimes["couple"] = dataclasses.replace(
+            couple,
+            composition_action=dataclasses.replace(
+                leaving, rule=leaving.rule if divorce is None else divorce
+            ),
+        )
+    if undefined == "counterparty":
+        rule = dataclasses.replace(
+            rule,
+            counterparty=dataclasses.replace(
+                rule.counterparty, projection={"wealth": _richer}
+            ),
+        )
+        regimes["single_him"] = dataclasses.replace(
+            regimes["single_him"], functions={"utility": _lucky_up_to_ten}
+        )
+    if undefined == "first_node":
+        projection["her_share"] = _first_share_off_the_grid
+    regimes["single_her"] = dataclasses.replace(
+        single,
+        composition_action=dataclasses.replace(
+            action,
+            destinations={
+                "self": dataclasses.replace(destination, projection=projection)
+            },
+            rule=rule,
+            available=available,
+        ),
+    )
+    singles = ("single_her", "single_him", "apart_her", "apart_him")
+    model = Model(
+        regimes=regimes,
+        ages=fm.AGES,
+        regime_id_class=fm.FormationRegimeId,
+        initial_nodes={fm.AGES.exact_values[0]: ("single_her", "single_him")},
+        edges={
+            **{name: {name: (0, 1), "dead": (2,)} for name in singles},
+            "couple": {"couple": (0, 1), "retired": (2,)},
+        },
+        shocks=fm._mood_and_luck(),
+    )
+    return model, params
+
+
+def _richer(*, wealth: ContinuousState) -> ContinuousState:
+    return wealth + 0.5
+
+
+def _poor(*, wealth: ContinuousState) -> BoolND:
+    return wealth < 8.0
+
+
+def _first_share_off_the_grid(*, wealth: ContinuousState) -> DiscreteState:
+    return jnp.where(wealth < 8.0, 2, 5).astype(jnp.int32)
+
+
+def _his_part_up_to_ten(
+    *, consumption: ContinuousAction, split: ContinuousAction, wealth: ContinuousState
+) -> FloatND:
+    part = jnp.log((1.0 - split) * consumption) + 0.8
+    return jnp.where(wealth > 10.1, jnp.nan, part)
+
+
+def _moody_up_to_ten(
+    *, consumption: ContinuousAction, mood: FloatND, wealth: ContinuousState
+) -> FloatND:
+    return jnp.where(
+        wealth > 10.1, jnp.nan, fm._moody(consumption=consumption, mood=mood)
+    )
+
+
+def _cost_up_to_ten(*, wealth: ContinuousState) -> FloatND:
+    return jnp.where(wealth > 10.1, jnp.nan, -0.1)
+
+
+def _lucky_up_to_ten(
+    *, consumption: ContinuousAction, luck: DiscreteState, wealth: ContinuousState
+) -> FloatND:
+    return jnp.where(
+        wealth > 10.1, jnp.nan, fm._lucky(consumption=consumption, luck=luck)
+    )
+
+
+def test_a_moving_pareto_weight_is_not_solved_one_code_at_a_time() -> None:
+    """The weight walks over every node, so the block-major schedule is refused."""
+    with _factored_regimes():
+        model = test_renegotiation._model(
+            values=((-3, 4), (-1, 3), (1, 2), (2, 1)),
+            n_periods=2,
+            execution_config=ExecutionConfig(
+                invariant_block_widths={"mu": 1},
+                invariant_block_schedule=lcm.InvariantBlockSchedule.BLOCK_MAJOR,
+            ),
+        )
+    with pytest.raises(ExecutionPlanningError, match="Pareto weight 'mu'"):
+        model.solve(params={"discount_factor": 0.95}, log_level="off")
 
 
 def test_a_keyword_bound_by_partial_is_not_a_parameter(

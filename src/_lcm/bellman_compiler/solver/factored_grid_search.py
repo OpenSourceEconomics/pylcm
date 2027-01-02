@@ -58,9 +58,9 @@ class FactoredGridSearch(GridSearch):
             problem_shape="General discrete-continuous action product",
             prerequisites=(
                 "Constructs the IR lowers (`UnsupportedModelError` names any other); "
-                "EV1 taste shocks with one member; several members with constant "
-                "Pareto weights; transition-local joint lotteries; composition "
-                "actions under PCOnActions, PCOnWeight without a state, or Consent"
+                "EV1 taste shocks with one member; several members; transition-local "
+                "joint lotteries; composition actions under PCOnActions, PCOnWeight "
+                "or Consent"
             ),
             main_tradeoff=(
                 "Narrow tables and early expectations from exact rewrites; the "

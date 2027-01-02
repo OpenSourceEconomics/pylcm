@@ -16,6 +16,7 @@ from jaxtyping import Int
 
 from _lcm.bellman_compiler.ir.graph import (
     FactorFunction,
+    ParetoFunction,
     Period,
     VarName,
     VarValues,
@@ -63,6 +64,22 @@ def evaluate(
         return jnp.asarray(fn(values=values, period=period, params=params))
 
     return cast("ValueND", _over_scope(at=at, scope=scope, grids=grids))
+
+
+def member_weights(
+    *,
+    pareto: tuple[float, ...] | ParetoFunction,
+    grids: Grids,
+    period: Period,
+    params: Params,
+) -> tuple[tuple[float | FloatND, ...], tuple[VarName, ...]]:
+    """Return each member's Pareto weight, and the axes the weights are tables over."""
+    if not isinstance(pareto, ParetoFunction):
+        return pareto, ()
+    table = evaluate(
+        fn=pareto.fn, scope=pareto.scope, grids=grids, period=period, params=params
+    )
+    return tuple(table[..., k] for k in range(table.shape[-1])), pareto.scope
 
 
 def evaluate_cells(

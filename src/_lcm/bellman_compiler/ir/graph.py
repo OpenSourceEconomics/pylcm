@@ -131,6 +131,17 @@ type JointCoordinate = tuple[int, FactorFunction, tuple[VarName, ...], bool, str
 type EdgeExtension = tuple[FactorFunction, FactorFunction]
 
 
+@dataclass(frozen=True, eq=False, kw_only=True)
+class ParetoFunction:
+    """The members' Pareto weights as a function of states, period and parameters."""
+
+    fn: FactorFunction
+    """Every member's normalized weight at a point, in member order."""
+
+    scope: tuple[VarName, ...]
+    """The states the weights read."""
+
+
 @dataclass(frozen=True)
 class StaySwitch:
     """A term `sign * where(a != b, value, 0)` whose value reads neither `a` nor `b`."""
@@ -384,8 +395,9 @@ class BellmanIR:
     members: tuple[str, ...] = ("self",)
     """The regime's members; with several, the tables carry the `MEMBER` axis."""
 
-    pareto: tuple[float, ...] = (1.0,)
-    """Each member's Pareto weight, normalized as pylcm normalizes it."""
+    pareto: tuple[float, ...] | ParetoFunction = (1.0,)
+    """Each member's Pareto weight, normalized as pylcm normalizes it: constants, or
+    a function of the variables."""
 
     keep: tuple[VarName, ...] = ()
     """Actions and draws the plan does not reduce: they stay axes of its output.
